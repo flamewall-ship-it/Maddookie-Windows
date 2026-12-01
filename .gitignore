@@ -1,0 +1,32 @@
+# Local credentials and environment files
+.env
+.env.*
+!.env.example
+local.properties
+
+# Build outputs and generated logs
+.gradle/
+**/.gradle/
+**/build/
+.kotlin/
+out/
+**/out/
+build-*.log
+*.class
+*.jar
+*.log
+
+# Keep the Gradle wrapper jar tracked (needed for CI)
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local reference material (mockups, screenshots, build logs)
+/design/
+
+# IDE-local state
+.idea/
+*.iml
+
+# Local release outputs
+/dist/
+sfx-config.txt
+sfx-payload.7z
