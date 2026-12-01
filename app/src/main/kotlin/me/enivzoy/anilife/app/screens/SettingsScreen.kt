@@ -1801,7 +1801,7 @@ private fun AccountSettings(
     )
     DiscordProfilePreview(
         displayName = oauthState.user?.displayName ?: discordState.accountName ?: "FleurdelysLover",
-        username = oauthState.user?.username ?: discordState.username ?: "witherbl_de",
+        username = oauthState.user?.username ?: discordState.username ?: "flamewall",
         avatarUrl = oauthState.user?.avatarUrl ?: discordState.avatarUrl,
         activityDetails = "On S01E11",
         activityArtworkUrl = null,
