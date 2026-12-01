@@ -84,7 +84,7 @@ private object DiscordCardTokens {
 @Composable
 fun DiscordProfilePreview(
     displayName: String = "FleurdelysLover",
-    username: String = "witherbl_de",
+    username: String = "flamewall",
     avatarUrl: String? = DiscordCardTokens.DefaultAvatarUrl,
     statusThought: String = "it means nothing even if your the most beautiful...",
     subtitle: String = "enivzoy | king orchestra | l's cumbucket",
