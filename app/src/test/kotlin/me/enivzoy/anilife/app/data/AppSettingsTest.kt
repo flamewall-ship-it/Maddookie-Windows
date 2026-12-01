@@ -92,7 +92,7 @@ class AppSettingsTest {
         assertEquals(ActivityType.WATCHING, idle.type())
         assertEquals("Idling", idle.details())
         assertEquals("Maddookie", idle.name())
-        assertEquals("App developed by witherbl_de", idle.state())
+        assertEquals("App developed by flamewall", idle.state())
         assertEquals("My Movie", movie.details())
         assertEquals("My Series", series.details())
         assertEquals("My Series", missingSeason.details())
