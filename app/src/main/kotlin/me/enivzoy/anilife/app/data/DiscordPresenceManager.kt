@@ -142,9 +142,9 @@ internal fun buildDiscordPresenceActivity(
             val season = (t.seasonNumber ?: 1).coerceAtLeast(1)
             "On S%02dE%02d".format(season, episode.toInt())
         } else {
-            "App developed by witherbl_de"
+            "App developed by flamewall"
         }
-    } ?: "App developed by witherbl_de"
+    } ?: "App developed by flamewall"
 
     return Activity.builder()
         .name("Maddookie")
