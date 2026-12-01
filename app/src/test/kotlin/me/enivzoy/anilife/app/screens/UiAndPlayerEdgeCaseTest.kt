@@ -117,7 +117,7 @@ class UiAndPlayerEdgeCaseTest {
             Instant.EPOCH,
         )
         assertEquals("Anime", blankTitleActivity.details())
-        assertEquals("App developed by witherbl_de", blankTitleActivity.state())
+        assertEquals("App developed by flamewall", blankTitleActivity.state())
     }
 
     @Test
