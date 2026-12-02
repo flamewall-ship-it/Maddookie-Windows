@@ -1,0 +1,406 @@
+package me.flamewall.maddookie.app.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import me.flamewall.maddookie.app.data.AnimeEpisode
+import me.flamewall.maddookie.app.data.AnimeSubtitleSource
+import me.flamewall.maddookie.app.data.AnimeVideoSource
+import me.flamewall.maddookie.app.data.AudioLanguages
+import me.flamewall.maddookie.app.player.PlayerAudioChoice
+import me.flamewall.maddookie.app.player.PlayerSubtitleTrack
+import me.flamewall.maddookie.app.ui.MaddookieColors
+import me.flamewall.maddookie.app.ui.PageScrollbar
+import me.flamewall.maddookie.app.ui.RemoteImage
+import me.flamewall.maddookie.app.ui.scroll.rememberScrollController
+
+@Composable
+internal fun PlayerPanelLayer(
+    panel: String?,
+    onDismiss: () -> Unit,
+    sources: List<AnimeVideoSource>,
+    selectedSourceUrl: String?,
+    subtitles: List<PlayerSubtitleTrack>,
+    subtitleSources: List<AnimeSubtitleSource>,
+    audioChoices: List<PlayerAudioChoice>,
+    audioResolving: Boolean,
+    audioError: String?,
+    episodes: List<AnimeEpisode>,
+    currentEpisode: Double?,
+    posterUrl: String?,
+    volume: Float,
+    onVolumeChange: (Float) -> Unit,
+    speed: Float,
+    onSpeedChange: (Float) -> Unit,
+    screenSize: String,
+    onScreenSizeChange: (String) -> Unit,
+    autoplayNext: Boolean,
+    onAutoplayNextChange: (Boolean) -> Unit,
+    onAudioChoice: (PlayerAudioChoice) -> Unit,
+    onSourceSelect: (AnimeVideoSource) -> Unit,
+    onEpisodeSelect: (Double) -> Unit,
+    onSubtitleSelect: (Int?, AnimeSubtitleSource?) -> Unit,
+) {
+    if (panel == null) return
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.52f)).clickable(onClick = onDismiss)) {
+        Column(
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(420.dp)
+                .background(Color(0xFF101010), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
+                .clickable(enabled = false) { }
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("NOW PLAYING", color = MaddookieColors.MutedForeground, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
+                    Text(panelTitle(panel), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close ${panelTitle(panel)}", tint = MaddookieColors.MutedForeground)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            when (panel) {
+                "sources" -> SourcesPanel(sources, selectedSourceUrl, subtitles, onSourceSelect)
+                "audio" -> AudioPanel(audioChoices, audioResolving, audioError, onAudioChoice)
+                "episodes" -> EpisodesPanel(episodes, currentEpisode, posterUrl, onEpisodeSelect)
+                "subtitles" -> SubtitlesPanel(subtitles, subtitleSources, onSubtitleSelect)
+                "settings" -> SettingsPanel(volume, onVolumeChange, speed, onSpeedChange, screenSize, onScreenSizeChange, autoplayNext, onAutoplayNextChange)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.SourcesPanel(
+    sources: List<AnimeVideoSource>,
+    selectedUrl: String?,
+    subtitles: List<PlayerSubtitleTrack>,
+    onSelect: (AnimeVideoSource) -> Unit,
+) {
+    if (sources.isEmpty()) {
+        EmptyPanelMessage("No servers are available for this episode.")
+        return
+    }
+    val grouped = sources.groupBy { AudioLanguages.displayName(it.audioLanguage) }
+    val sourceListState = rememberLazyListState()
+    Box(Modifier.weight(1f)) {
+        LazyColumn(Modifier.fillMaxSize(), state = sourceListState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            grouped.forEach { (language, langSources) ->
+                item(key = "lang-$language") {
+                    Text(
+                        language.uppercase(),
+                        color = MaddookieColors.MutedForeground,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                    )
+                }
+                items(langSources, key = { "${it.provider}:${it.server}:${it.audio}:${it.url}" }) { source ->
+                    val selected = source.url == selectedUrl
+                    PanelChoice(
+                        title = listOf(source.provider, source.server).filter(String::isNotBlank).joinToString(" · "),
+                        subtitle = buildString {
+                            if (selected) append("Playing now · ")
+                            append(if (source.audio.equals("Dub", true)) "Dubbed audio" else "Original audio")
+                            val available = source.subtitles.map(AnimeSubtitleSource::label).distinct().ifEmpty { subtitles.map(PlayerSubtitleTrack::label).distinct() }
+                            append(if (available.isEmpty()) " · subtitles load with the video" else " · subtitles: ${available.joinToString(", ")}")
+                            source.quality?.let { append(" · $it") }
+                        },
+                        selected = selected,
+                        onClick = { onSelect(source) },
+                    )
+                }
+            }
+        }
+        PageScrollbar(sourceListState, Modifier.align(Alignment.CenterEnd))
+    }
+}
+
+@Composable
+private fun ColumnScope.AudioPanel(
+    choices: List<PlayerAudioChoice>,
+    resolving: Boolean,
+    error: String?,
+    onSelect: (PlayerAudioChoice) -> Unit,
+) {
+    Text("AUDIO", color = MaddookieColors.MutedForeground, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+    Spacer(Modifier.height(8.dp))
+    if (choices.isEmpty() && !resolving) {
+        EmptyPanelMessage("This video has not exposed any audio tracks yet.")
+        error?.let { Message(it) }
+        return
+    }
+    val single = choices.size == 1
+    val listState = rememberLazyListState()
+    Box(Modifier.weight(1f)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(choices, key = { choice ->
+                choice.embeddedTrackId?.let { "track-$it" } ?: "source-${choice.source?.url ?: choice.language.key}"
+            }) { choice ->
+                PanelChoice(
+                    title = AudioLanguages.displayName(choice.language),
+                    subtitle = buildString {
+                        if (choice.selected) append("Playing now")
+                        if (single) {
+                            if (isNotEmpty()) append(" · ")
+                            append("only audio track available")
+                        } else {
+                            if (isNotEmpty()) append(" · ")
+                            append(
+                                if (choice.embedded) "Embedded audio track"
+                                else listOfNotNull(choice.source?.provider, choice.source?.server)
+                                    .filter(String::isNotBlank)
+                                    .joinToString(" · ")
+                                    .ifBlank { "Stream" },
+                            )
+                        }
+                        if (!choice.language.known) append(" · language not reported")
+                    },
+                    selected = choice.selected,
+                    onClick = { onSelect(choice) },
+                )
+            }
+            if (resolving) item(key = "audio-resolving") {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(Modifier.size(14.dp), color = MaddookieColors.MutedForeground, strokeWidth = 2.dp)
+                    Text("Checking for other audio tracks…", color = MaddookieColors.MutedForeground, fontSize = 12.sp)
+                }
+            }
+            error?.let { message -> item(key = "audio-error") { Message(message) } }
+        }
+        PageScrollbar(listState, Modifier.align(Alignment.CenterEnd))
+    }
+}
+
+@Composable
+private fun ColumnScope.EpisodesPanel(
+    episodes: List<AnimeEpisode>,
+    current: Double?,
+    posterUrl: String?,
+    onSelect: (Double) -> Unit,
+) {
+    val listState = rememberLazyListState()
+    val controller = rememberScrollController()
+    LaunchedEffect(episodes, current) {
+        val index = episodes.indexOfFirst { it.number == current }
+        if (index >= 0) controller.scrollToItem(listState, index)
+    }
+    if (episodes.isEmpty()) EmptyPanelMessage("No episode list is available.")
+    else Box(Modifier.weight(1f)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            items(episodes, key = { it.number }) { episode ->
+                val selected = episode.number == current
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) Color(0xFF303034) else Color(0xFF1A1A1A))
+                        .border(if (selected) 1.dp else 0.dp, if (selected) Color.White.copy(alpha = 0.55f) else Color.Transparent, RoundedCornerShape(12.dp))
+                        .clickable { onSelect(episode.number) }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(formatEpisodeNumber(episode.number), Modifier.width(28.dp), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Box(Modifier.size(width = 80.dp, height = 46.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2B2B2B))) {
+                        RemoteImage(episode.thumbnail ?: posterUrl.orEmpty(), null, Modifier.fillMaxSize(), placeholderColor = Color(0xFF2B2B2B))
+                        if (selected) Icon(Icons.Rounded.Check, null, Modifier.align(Alignment.Center), tint = Color.White)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(episode.title?.takeIf(String::isNotBlank) ?: "Episode ${formatEpisodeNumber(episode.number)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (selected) Text("Now playing", color = MaddookieColors.MutedForeground, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+        PageScrollbar(listState, Modifier.align(Alignment.CenterEnd))
+    }
+}
+
+@Composable
+private fun ColumnScope.SubtitlesPanel(
+    tracks: List<PlayerSubtitleTrack>,
+    serverSubtitles: List<AnimeSubtitleSource>,
+    onSelect: (Int?, AnimeSubtitleSource?) -> Unit,
+) {
+    Text("SUBTITLES", color = MaddookieColors.MutedForeground, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+    Spacer(Modifier.height(8.dp))
+    val subtitleListState = rememberLazyListState()
+    Box(Modifier.weight(1f)) {
+        LazyColumn(Modifier.fillMaxSize(), state = subtitleListState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item(key = "subtitles-off") {
+                PanelChoice("Off", "Turn subtitles off", selected = tracks.none(PlayerSubtitleTrack::selected), onClick = { onSelect(null, null) })
+            }
+            items(tracks, key = PlayerSubtitleTrack::id) { track ->
+                val fromServer = serverSubtitles.any { it.label.equals(track.label, ignoreCase = true) }
+                PanelChoice(
+                    title = track.label,
+                    subtitle = buildString {
+                        append(when {
+                            fromServer -> "Downloaded from the current server"
+                            track.external -> "From this video or its subtitle file"
+                            else -> "Embedded in the video"
+                        })
+                        track.language?.let { append(" · $it") }
+                    },
+                    selected = track.selected,
+                    onClick = { onSelect(track.id, null) },
+                )
+            }
+            val unlisted = serverSubtitles.filterNot { source -> tracks.any { it.label.equals(source.label, ignoreCase = true) } }
+            items(unlisted, key = { "provider:${it.url}" }) { source ->
+                PanelChoice(
+                    title = source.label,
+                    subtitle = "Available from this server · ${source.language}",
+                    selected = false,
+                    onClick = { onSelect(null, source) },
+                )
+            }
+            if (tracks.isEmpty()) item {
+                EmptyPanelMessage("This video has not exposed any subtitle tracks yet. Tracks embedded in the stream or loaded from its subtitle files will appear here.")
+            }
+        }
+        PageScrollbar(subtitleListState, Modifier.align(Alignment.CenterEnd))
+    }
+}
+
+@Composable
+private fun SettingsPanel(
+    volume: Float,
+    onVolumeChange: (Float) -> Unit,
+    speed: Float,
+    onSpeedChange: (Float) -> Unit,
+    screenSize: String,
+    onScreenSizeChange: (String) -> Unit,
+    autoplayNext: Boolean,
+    onAutoplayNextChange: (Boolean) -> Unit,
+) {
+    PanelSection("VOLUME", "${volume.toInt()}%")
+    Slider(value = volume, onValueChange = onVolumeChange, valueRange = 0f..100f)
+    Spacer(Modifier.height(12.dp))
+    PanelSection("PLAYBACK SPEED", "${speed}×")
+    Slider(value = speed, onValueChange = onSpeedChange, valueRange = 0.5f..2.5f)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
+            Text("${value}×", Modifier.clip(CircleShape).clickable { onSpeedChange(value) }.padding(horizontal = 7.dp, vertical = 5.dp), color = if (speed == value) Color.White else MaddookieColors.MutedForeground, fontSize = 11.sp)
+        }
+    }
+    Spacer(Modifier.height(20.dp))
+    PanelSection("SCREEN SIZE")
+    Row(Modifier.fillMaxWidth().clip(CircleShape).background(Color(0xFF1A1A1A)).padding(4.dp)) {
+        listOf("fit" to "Fit", "crop" to "Crop", "fill" to "Fill").forEach { (value, label) ->
+            Box(
+                Modifier.weight(1f).clip(CircleShape).background(if (screenSize == value) Color(0xFF343434) else Color.Transparent)
+                    .clickable { onScreenSizeChange(value) }.padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+        }
+    }
+    Spacer(Modifier.height(20.dp))
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1A1A1A)).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Auto-play next episode", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("Continue when this episode ends", color = MaddookieColors.MutedForeground, fontSize = 10.sp)
+        }
+        Switch(checked = autoplayNext, onCheckedChange = onAutoplayNextChange)
+    }
+}
+
+@Composable
+private fun PanelSection(label: String, value: String? = null) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = MaddookieColors.MutedForeground, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+        value?.let { Text(it, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+    }
+}
+
+@Composable
+private fun PanelChoice(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Color(0xFF303034) else Color(0xFF191919))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = MaddookieColors.MutedForeground, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.size(18.dp).border(1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.36f), CircleShape), contentAlignment = Alignment.Center) {
+            if (selected) Box(Modifier.size(10.dp).clip(CircleShape).background(Color.White))
+        }
+    }
+}
+
+@Composable
+private fun EmptyPanelMessage(message: String) {
+    Text(message, Modifier.fillMaxWidth().padding(vertical = 12.dp), color = MaddookieColors.MutedForeground, fontSize = 12.sp, lineHeight = 18.sp)
+}
+
+@Composable
+private fun Message(message: String) {
+    Text(
+        message,
+        Modifier.fillMaxWidth().padding(vertical = 8.dp)
+            .clip(RoundedCornerShape(10.dp)).background(Color(0xFF2A1515))
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        color = Color(0xFFFFB4AB),
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+    )
+}
+
+private fun panelTitle(panel: String): String = when (panel) {
+    "sources" -> "Sources"
+    "audio" -> "Audio"
+    "episodes" -> "Episodes"
+    "subtitles" -> "Subtitles"
+    else -> "Settings"
+}

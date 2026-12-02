@@ -111,7 +111,7 @@ tasks.processResources {
 
 compose.desktop {
     application {
-        mainClass = "me.enivzoy.anilife.app.MainKt"
+        mainClass = "me.flamewall.maddookie.app.MainKt"
         jvmArgs += "-XX:+HeapDumpOnOutOfMemoryError"
         nativeDistributions {
             if (isLinux) {

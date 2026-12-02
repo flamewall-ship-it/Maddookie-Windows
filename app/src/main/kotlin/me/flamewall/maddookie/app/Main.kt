@@ -1,0 +1,468 @@
+﻿package me.flamewall.maddookie.app
+
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import com.sun.jna.Library
+import com.sun.jna.Memory
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import io.github.oshai.kotlinlogging.KotlinLogging
+import me.flamewall.maddookie.core.diagnostics.ActionBreadcrumbs
+import me.flamewall.maddookie.core.diagnostics.DiagnosticsPaths
+import me.flamewall.maddookie.app.ui.MaddookieColors
+import me.flamewall.maddookie.app.ui.MaddookieIcon
+import me.flamewall.maddookie.app.ui.MaddookieTheme
+import me.flamewall.maddookie.app.ui.GlassHost
+import me.flamewall.maddookie.app.ui.GlassShowcase
+import me.flamewall.maddookie.app.ui.ProvideHighRefresh
+import me.flamewall.maddookie.app.ui.FrameProbe
+import me.flamewall.maddookie.app.data.AppSettingsStore
+import me.flamewall.maddookie.app.data.DiagnosticLogging
+import me.flamewall.maddookie.app.data.DependencyManager
+import me.flamewall.maddookie.app.data.DirectMediaDownloader
+import me.flamewall.maddookie.app.data.PortableUserDataMigration
+import me.flamewall.maddookie.app.data.SavedWindow
+import me.flamewall.maddookie.app.data.SingleInstance
+import me.flamewall.maddookie.app.data.WindowStateStore
+import me.flamewall.maddookie.app.data.dependencyDirectory
+import me.flamewall.maddookie.app.data.legacyDependencyDirectory
+import me.flamewall.maddookie.app.data.migrateLegacyDependencyDirectory
+import me.flamewall.maddookie.app.data.migrateMachineData
+import me.flamewall.maddookie.app.data.restoreWindowBounds
+import me.flamewall.maddookie.app.screens.SetupScreen
+import java.awt.Color
+import java.io.File
+import java.io.IOException
+import java.awt.Dimension
+import java.awt.EventQueue
+import java.awt.GraphicsEnvironment
+import java.awt.Rectangle
+import java.awt.Toolkit
+import java.awt.geom.AffineTransform
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import java.util.Properties
+
+private val logger = KotlinLogging.logger {}
+
+internal fun forwardedJvmProperties(properties: Properties): List<String> =
+    properties.stringPropertyNames()
+        .filter {
+            it.startsWith("compose.") || it.startsWith("jpackage.") ||
+                it == "file.encoding" || it == "skiko.library.path" || it == "Maddookie.mpv.library"
+        }
+        .map { "-D$it=${properties.getProperty(it)}" }
+
+/** Temporary hook for the development glass showcase; never enabled in normal runs. */
+private fun showcaseRequested(): Boolean =
+    System.getProperty("maddookie.glassShowcase") == "true" ||
+        System.getenv("MADDOOKIE_GLASS_SHOWCASE") == "1"
+
+/** Skip dependency setup for development when the managed runtimes are already installed. */
+private fun skipSetup(): Boolean =
+    System.getProperty("maddookie.skipSetup") == "true" ||
+        System.getenv("MADDOOKIE_SKIP_SETUP") == "1"
+
+fun main() {
+    val instance = if (System.getenv("MADDOOKIE_ALLOW_MULTIPLE") == "1") {
+        null
+    } else {
+        SingleInstance.acquire(appDataDirectory()) { activateMainWindow() } ?: return
+    }
+    val roaming = System.getenv("APPDATA")?.takeIf(String::isNotBlank)?.let(::File)
+    val local = System.getenv("LOCALAPPDATA")?.takeIf(String::isNotBlank)?.let(::File)
+    try {
+        PortableUserDataMigration.migrate()
+        if (roaming != null && local != null) {
+            migrateMachineData(File(roaming, "Maddookie").toPath(), File(local, "Maddookie").toPath())
+        }
+    } catch (failure: IOException) {
+        instance?.close()
+        logger.error(failure) { "Couldn't migrate Maddookie data." }
+        javax.swing.JOptionPane.showMessageDialog(
+            null,
+            "Maddookie couldn't copy its data to the new location. Your original files were kept.\n\n${failure.message}",
+            "Maddookie startup error",
+            javax.swing.JOptionPane.ERROR_MESSAGE,
+        )
+        return
+    }
+    val settingsStore = AppSettingsStore()
+    DiagnosticLogging.enabled = settingsStore.settings.value.expDiagnosticLogging
+    runCatching { DiagnosticsPaths.ensure() }
+    try {
+        DirectMediaDownloader.ensureDownloadDirectory()
+    } catch (failure: IOException) {
+        instance?.close()
+        logger.error(failure) { "Couldn't create the default download folder." }
+        javax.swing.JOptionPane.showMessageDialog(
+            null,
+            "Maddookie couldn't create the download folder:\n${DirectMediaDownloader.defaultDownloadDirectory()}\n\n${failure.message}",
+            "Maddookie startup error",
+            javax.swing.JOptionPane.ERROR_MESSAGE,
+        )
+        return
+    }
+    installFatalExceptionHandler()
+    migrateLegacyDependencyDirectory(
+        legacyDependencyDirectory(
+            System.getenv("APPDATA")?.takeIf(String::isNotBlank)?.let(::File),
+            File(System.getProperty("user.home")),
+        ),
+        dependencyDirectory(),
+    )
+    // The managed copy is only a default: an explicit -DMaddookie.mpv.library always wins.
+    if (System.getProperty("Maddookie.mpv.library").isNullOrBlank()) {
+        File(dependencyDirectory(), "mpv/libmpv-2.dll").takeIf(File::isFile)?.let {
+            System.setProperty("Maddookie.mpv.library", it.absolutePath)
+        }
+    }
+    if (relaunchWithSetupJre { instance?.close() }) return
+    instance?.let { acquired -> Runtime.getRuntime().addShutdownHook(Thread { acquired.close() }) }
+    application {
+    val setupScope = rememberCoroutineScope()
+    val dependencyManager = remember { DependencyManager(setupScope, dependencyDirectory()) }
+    val appSettings by settingsStore.settings.collectAsState()
+    LaunchedEffect(appSettings.expDiagnosticLogging) {
+        DiagnosticLogging.enabled = appSettings.expDiagnosticLogging
+    }
+
+    val windowStateStore = remember { WindowStateStore() }
+    val savedWindow = remember { windowStateStore.read() }
+    val availableScreens = remember { screenBounds() }
+    val restoredBounds = remember { restoreWindowBounds(savedWindow, availableScreens) }
+    val state = rememberWindowState(
+        placement = if (savedWindow?.maximized == true && restoredBounds != null) {
+            WindowPlacement.Maximized
+        } else {
+            WindowPlacement.Floating
+        },
+        size = restoredBounds?.let { DpSize(it.width.dp, it.height.dp) } ?: initialWindowSize(),
+        position = restoredBounds?.let { WindowPosition(it.x.dp, it.y.dp) } ?: WindowPosition(Alignment.Center),
+    )
+    val previousPlacement = remember { androidx.compose.runtime.mutableStateOf(state.placement) }
+    val windowedBounds = remember { androidx.compose.runtime.mutableStateOf<Rectangle?>(null) }
+    val windowedWorkArea = remember { androidx.compose.runtime.mutableStateOf<Rectangle?>(null) }
+    val windowedStyle = remember { androidx.compose.runtime.mutableStateOf<Long?>(null) }
+    val windowedScale = remember { androidx.compose.runtime.mutableStateOf<AffineTransform?>(null) }
+    val icon = remember { loadWindowIcon() }
+
+    Window(
+        onCloseRequest = ::exitApplication,
+        title = "Maddookie",
+        state = state,
+        icon = icon,
+    ) {
+        FrameProbe()
+        DisposableEffect(window) {
+            mainWindow = window
+            onDispose { if (mainWindow === window) mainWindow = null }
+        }
+        LaunchedEffect(state) {
+            snapshotFlow { Triple(state.placement, state.size, state.isMinimized) }
+                .collectLatest {
+                    if (state.isMinimized || windowedStyle.value != null) return@collectLatest
+                    if (state.placement == WindowPlacement.Fullscreen) return@collectLatest
+                    delay(500)
+                    if (state.isMinimized || windowedStyle.value != null) return@collectLatest
+                    if (state.placement == WindowPlacement.Fullscreen) return@collectLatest
+                    val bounds = window.bounds
+                    if (bounds.width <= 0 || bounds.height <= 0) return@collectLatest
+                    windowStateStore.write(
+                        SavedWindow(
+                            x = bounds.x,
+                            y = bounds.y,
+                            width = bounds.width,
+                            height = bounds.height,
+                            maximized = state.placement == WindowPlacement.Maximized,
+                        ),
+                    )
+                }
+        }
+        LaunchedEffect(appSettings) {
+            window.minimumSize = minimumWindowSize()
+            MaddookieColors.update(appSettings)
+            val background = awtColor(MaddookieColors.Background)
+            window.background = background
+            window.contentPane.background = background
+            window.rootPane.background = background
+            applyDarkTitleBar(window)
+        }
+        MaddookieTheme(appSettings) {
+            GlassHost {
+                ProvideHighRefresh(
+                    enabled = appSettings.highRefreshRateUi,
+                    reducedMotion = appSettings.reducedMotion,
+                ) {
+                    LaunchedEffect(dependencyManager) { dependencyManager.configurePaths() }
+                    var setupComplete by remember { mutableStateOf(dependencyManager.isSetupComplete()) }
+                    if (!setupComplete && !skipSetup()) {
+                        SetupScreen(
+                            manager = dependencyManager,
+                            onContinue = {
+                                dependencyManager.configurePaths()
+                                setupComplete = true
+                            },
+                        )
+                    } else if (showcaseRequested()) {
+                        GlassShowcase()
+                    } else MaddookieApp(settingsStore = settingsStore, onPlayerFullscreen = { fullscreen ->
+                    val isWindows = System.getProperty("os.name").orEmpty().lowercase().contains("windows")
+                    if (isWindows) {
+                        if (fullscreen && windowedStyle.value == null) {
+                            if (state.placement != WindowPlacement.Fullscreen) previousPlacement.value = state.placement
+                            val configuration = window.graphicsConfiguration
+                            windowedBounds.value = Rectangle(window.bounds)
+                            windowedWorkArea.value = usableScreenBounds(configuration)
+                            windowedScale.value = configuration.defaultTransform
+                            val hwnd = Native.getWindowPointer(window)
+                            val style = WindowsWindowApi.INSTANCE.GetWindowLongPtrW(hwnd, GWL_STYLE)
+                            check(style != 0L) { "Couldn't read the window style for fullscreen mode." }
+                            windowedStyle.value = style
+                            val borderlessStyle = (style and WS_OVERLAPPEDWINDOW.inv()) or WS_POPUP
+                            check(WindowsWindowApi.INSTANCE.SetWindowLongPtrW(hwnd, GWL_STYLE, borderlessStyle) != 0L) {
+                                "Couldn't remove the window frame for fullscreen mode."
+                            }
+                            val bounds = window.graphicsConfiguration.bounds
+                            val scale = window.graphicsConfiguration.defaultTransform
+                            check(
+                                WindowsWindowApi.INSTANCE.SetWindowPos(
+                                    hwnd,
+                                    null,
+                                    (bounds.x * scale.scaleX).toInt(),
+                                    (bounds.y * scale.scaleY).toInt(),
+                                    (bounds.width * scale.scaleX).toInt(),
+                                    (bounds.height * scale.scaleY).toInt(),
+                                    SWP_FRAMECHANGED or SWP_NOOWNERZORDER or SWP_NOZORDER,
+                                ) != 0,
+                            ) { "Couldn't resize the window to the display bounds." }
+                        } else if (!fullscreen && windowedStyle.value != null) {
+                            val hwnd = Native.getWindowPointer(window)
+                            val style = windowedStyle.value!!
+                            check(WindowsWindowApi.INSTANCE.SetWindowLongPtrW(hwnd, GWL_STYLE, style) != 0L) {
+                                "Couldn't restore the window frame."
+                            }
+                            if (previousPlacement.value == WindowPlacement.Maximized) {
+                                check(
+                                    WindowsWindowApi.INSTANCE.SetWindowPos(
+                                        hwnd,
+                                        null,
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        SWP_FRAMECHANGED or SWP_NOMOVE or SWP_NOSIZE or SWP_NOOWNERZORDER or SWP_NOZORDER,
+                                    ) != 0,
+                                ) { "Couldn't restore the maximized window frame." }
+                                WindowsWindowApi.INSTANCE.ShowWindow(hwnd, SW_RESTORE)
+                                WindowsWindowApi.INSTANCE.ShowWindow(hwnd, SW_MAXIMIZE)
+                            } else {
+                                val bounds = fitWindowBoundsToWorkArea(
+                                    requireNotNull(windowedBounds.value),
+                                    requireNotNull(windowedWorkArea.value),
+                                )
+                                val scale = requireNotNull(windowedScale.value)
+                                check(
+                                    WindowsWindowApi.INSTANCE.SetWindowPos(
+                                        hwnd,
+                                        null,
+                                        (bounds.x * scale.scaleX).toInt(),
+                                        (bounds.y * scale.scaleY).toInt(),
+                                        (bounds.width * scale.scaleX).toInt(),
+                                        (bounds.height * scale.scaleY).toInt(),
+                                        SWP_FRAMECHANGED or SWP_NOOWNERZORDER or SWP_NOZORDER,
+                                    ) != 0,
+                                ) { "Couldn't restore the window size." }
+                            }
+                            windowedBounds.value = null
+                            windowedWorkArea.value = null
+                            windowedStyle.value = null
+                            windowedScale.value = null
+                            state.placement = previousPlacement.value
+                        }
+                    } else if (fullscreen) {
+                        if (state.placement != WindowPlacement.Fullscreen) previousPlacement.value = state.placement
+                        state.placement = WindowPlacement.Fullscreen
+                    } else if (state.placement == WindowPlacement.Fullscreen) {
+                        state.placement = previousPlacement.value.takeUnless { it == WindowPlacement.Fullscreen }
+                            ?: WindowPlacement.Floating
+                    }
+            }, onPlayerPip = { pip -> state.isMinimized = pip }, onExitApplication = ::exitApplication)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun installFatalExceptionHandler() {
+    val previous = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        runCatching {
+            logger.error(throwable) { "FATAL uncaught exception on ${thread.name}" }
+            if (throwable is OutOfMemoryError) ActionBreadcrumbs.dump()
+            previous?.uncaughtException(thread, throwable) ?: throwable.printStackTrace()
+        }
+    }
+}
+
+private fun relaunchWithSetupJre(beforeRelaunch: () -> Unit): Boolean {
+    if (System.getProperty("Maddookie.usingSetupJre") == "true") return false
+    val launcher = System.getProperty("jpackage.app-path") ?: return false
+    val directory = dependencyDirectory()
+    val java = File(directory, "jre/bin/java.exe")
+    if (!File(directory, "use-jre").isFile || !java.isFile) return false
+    val classpath = System.getProperty("java.class.path")?.takeIf(String::isNotBlank) ?: return false
+    val appDir = File(launcher).parentFile.resolve("app")
+    val forwarded = forwardedJvmProperties(System.getProperties())
+    val command = buildList {
+        add(java.absolutePath)
+        add("-DMaddookie.usingSetupJre=true")
+        addAll(forwarded)
+        add("-Djava.library.path=${appDir.absolutePath}")
+        add("-cp")
+        add(classpath)
+        add("me.flamewall.maddookie.app.MainKt")
+    }
+    beforeRelaunch()
+    ProcessBuilder(command).inheritIO().start()
+    return true
+}
+
+@Volatile
+private var mainWindow: java.awt.Window? = null
+
+private fun activateMainWindow() {
+    EventQueue.invokeLater {
+        val window = mainWindow ?: return@invokeLater
+        if (window is javax.swing.JFrame && window.state == javax.swing.JFrame.ICONIFIED) {
+            window.state = javax.swing.JFrame.NORMAL
+        }
+        window.isVisible = true
+        window.toFront()
+        window.requestFocus()
+    }
+}
+
+private fun appDataDirectory(): File {
+    val base = System.getenv("LOCALAPPDATA")?.takeIf(String::isNotBlank)?.let(::File)
+        ?: File(System.getProperty("user.home"), ".local/share")
+    return File(base, "Maddookie")
+}
+
+private fun screenBounds(): List<Rectangle> =
+    GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map {
+        usableScreenBounds(it.defaultConfiguration)
+    }
+
+private fun usableScreenBounds(configuration: java.awt.GraphicsConfiguration): Rectangle {
+    val bounds = configuration.bounds
+    val insets = Toolkit.getDefaultToolkit().getScreenInsets(configuration)
+    return Rectangle(
+        bounds.x + insets.left,
+        bounds.y + insets.top,
+        bounds.width - insets.left - insets.right,
+        bounds.height - insets.top - insets.bottom,
+    )
+}
+
+internal fun fitWindowBoundsToWorkArea(bounds: Rectangle, workArea: Rectangle): Rectangle {
+    val width = bounds.width.coerceAtMost(workArea.width)
+    val height = bounds.height.coerceAtMost(workArea.height)
+    return Rectangle(
+        bounds.x.coerceIn(workArea.x, workArea.x + workArea.width - width),
+        bounds.y.coerceIn(workArea.y, workArea.y + workArea.height - height),
+        width,
+        height,
+    )
+}
+
+ 
+private fun initialWindowSize(): DpSize {
+    val configuration = GraphicsEnvironment.getLocalGraphicsEnvironment()
+        .defaultScreenDevice
+        .defaultConfiguration
+    val density = configuration.defaultTransform.scaleX.takeIf { it > 0.0 } ?: 1.0
+    val screen = Toolkit.getDefaultToolkit().screenSize
+    val workArea = usableScreenBounds(configuration)
+    val availableWidth = (workArea.width / density).coerceAtLeast(1.0)
+    val availableHeight = (workArea.height / density).coerceAtLeast(1.0)
+    val width = ((screen.width / density - 48.0).coerceIn(800.0, 1280.0)).coerceAtMost(availableWidth)
+    val height = ((screen.height / density - 96.0).coerceIn(480.0, 760.0)).coerceAtMost(availableHeight)
+    return DpSize(width.dp, height.dp)
+}
+
+private fun minimumWindowSize(): Dimension {
+    val configuration = GraphicsEnvironment.getLocalGraphicsEnvironment()
+        .defaultScreenDevice
+        .defaultConfiguration
+    val workArea = usableScreenBounds(configuration)
+    return Dimension(
+        800.coerceAtMost(workArea.width).coerceAtLeast(1),
+        480.coerceAtMost(workArea.height).coerceAtLeast(1),
+    )
+}
+
+ 
+private fun loadWindowIcon(): BitmapPainter? = MaddookieIcon.load(64)?.let(::BitmapPainter)
+
+ 
+private fun awtColor(color: androidx.compose.ui.graphics.Color) =
+    Color(color.red, color.green, color.blue)
+
+private fun applyDarkTitleBar(window: java.awt.Window) {
+    if (!System.getProperty("os.name").orEmpty().lowercase().contains("windows")) return
+    runCatching {
+        val dwm = Native.load("dwmapi", DwmApi::class.java)
+        val hwnd = Native.getWindowPointer(window)
+        val enabled = Memory(4).apply { setInt(0, 1) }
+         
+        if (dwm.DwmSetWindowAttribute(hwnd, 20, enabled, 4) != 0) {
+            dwm.DwmSetWindowAttribute(hwnd, 19, enabled, 4)
+        }
+    }
+}
+
+interface DwmApi : Library {
+    fun DwmSetWindowAttribute(hwnd: Pointer, attribute: Int, value: Pointer, size: Int): Int
+}
+
+private interface WindowsWindowApi : Library {
+    fun GetWindowLongPtrW(hwnd: Pointer, index: Int): Long
+    fun SetWindowLongPtrW(hwnd: Pointer, index: Int, value: Long): Long
+    fun SetWindowPos(hwnd: Pointer, insertAfter: Pointer?, x: Int, y: Int, width: Int, height: Int, flags: Int): Int
+    fun ShowWindow(hwnd: Pointer, command: Int): Int
+
+    companion object {
+        val INSTANCE: WindowsWindowApi = Native.load("user32", WindowsWindowApi::class.java)
+    }
+}
+
+private const val GWL_STYLE = -16
+private const val WS_POPUP = 0x80000000L
+private const val WS_OVERLAPPEDWINDOW = 0x00CF0000L
+private const val SWP_NOOWNERZORDER = 0x0200
+private const val SWP_FRAMECHANGED = 0x0020
+private const val SWP_NOZORDER = 0x0004
+private const val SWP_NOMOVE = 0x0002
+private const val SWP_NOSIZE = 0x0001
+private const val SW_RESTORE = 9
+private const val SW_MAXIMIZE = 3
+
