@@ -2,7 +2,7 @@
     <property name="LOG_DIR" value="${LOCALAPPDATA:-${user.home}/AppData/Roaming}/Maddookie/logs" />
 
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <filter class="me.enivzoy.anilife.app.data.DiagnosticFileFilter" />
+        <filter class="me.flamewall.maddookie.app.data.DiagnosticFileFilter" />
         <file>${LOG_DIR}/maddookie.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/maddookie.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
@@ -16,7 +16,7 @@
     </appender>
 
     <appender name="PROVIDER_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <filter class="me.enivzoy.anilife.app.data.DiagnosticFileFilter" />
+        <filter class="me.flamewall.maddookie.app.data.DiagnosticFileFilter" />
         <file>${LOG_DIR}/providers.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/providers.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
@@ -33,7 +33,7 @@
     </logger>
 
     <appender name="SERVER_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <filter class="me.enivzoy.anilife.app.data.DiagnosticFileFilter" />
+        <filter class="me.flamewall.maddookie.app.data.DiagnosticFileFilter" />
         <file>${LOG_DIR}/servers.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/servers.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>

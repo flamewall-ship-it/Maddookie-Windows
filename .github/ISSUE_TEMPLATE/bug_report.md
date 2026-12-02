@@ -3,7 +3,7 @@ name: Bug report
 about: Create a report to help us improve
 title: ''
 labels: ''
-assignees: Enivzoy
+assignees: flamewall-ship-it
 type: Bug
 
 ---
