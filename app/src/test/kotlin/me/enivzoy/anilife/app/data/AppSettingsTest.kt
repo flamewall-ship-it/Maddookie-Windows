@@ -29,23 +29,20 @@ class AppSettingsTest {
     }
 
     @Test
-    fun caveMusicAndDiscoDefaultOnAndPersistIndependently() {
+    fun caveMusicDefaultsOnAndPersistsIndependently() {
         val root = Files.createTempDirectory("Maddookie-settings-cave")
         try {
             val file = root.resolve("settings.properties").toFile()
             file.writeText("audio=sub\n")
             val store = AppSettingsStore(file)
-            assertTrue(store.settings.value.caveDiscoMode)
             assertTrue(store.settings.value.caveMusic)
             assertFalse(store.settings.value.caveIncognito)
-            store.update { it.copy(caveDiscoMode = false, caveIncognito = true) }
+            store.update { it.copy(caveIncognito = true) }
             var restored = AppSettingsStore(file).settings.value
-            assertFalse(restored.caveDiscoMode)
             assertTrue(restored.caveMusic)
             assertTrue(restored.caveIncognito)
-            store.update { it.copy(caveDiscoMode = true, caveMusic = false, caveIncognito = false) }
+            store.update { it.copy(caveMusic = false, caveIncognito = false) }
             restored = AppSettingsStore(file).settings.value
-            assertTrue(restored.caveDiscoMode)
             assertFalse(restored.caveMusic)
             assertFalse(restored.caveIncognito)
         } finally {
