@@ -139,7 +139,6 @@ data class AppSettings(
     val autoDetectEnabled: Boolean = false,
     val autoDetectDirectories: List<String> = emptyList(),
     val autoDetectSettleSeconds: Int = 45,
-    val caveDiscoMode: Boolean = true,
     val caveMusic: Boolean = true,
     val caveIncognito: Boolean = false,
 ) {
@@ -252,7 +251,6 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             expHardwareScrolling = properties.getProperty("expHardwareScrolling", "true").toBooleanStrictOrNull() ?: true,
             expMpvBuffering = properties.getProperty("expMpvBuffering", "true").toBooleanStrictOrNull() ?: true,
             expDiagnosticLogging = properties.getProperty("expDiagnosticLogging", "false").toBooleanStrictOrNull() ?: false,
-            caveDiscoMode = properties.getProperty("caveDiscoMode", "true").toBooleanStrictOrNull() ?: true,
             caveMusic = properties.getProperty("caveMusic", "true").toBooleanStrictOrNull() ?: true,
             caveIncognito = properties.getProperty("caveIncognito", "false").toBooleanStrictOrNull() ?: false,
             expServerSelectionAvailability = properties.getProperty("expServerSelectionAvailability", "false").toBooleanStrictOrNull() ?: false,
@@ -351,7 +349,6 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             setProperty("expHardwareScrolling", settings.expHardwareScrolling.toString())
             setProperty("expMpvBuffering", settings.expMpvBuffering.toString())
             setProperty("expDiagnosticLogging", settings.expDiagnosticLogging.toString())
-            setProperty("caveDiscoMode", settings.caveDiscoMode.toString())
             setProperty("caveMusic", settings.caveMusic.toString())
             setProperty("caveIncognito", settings.caveIncognito.toString())
             setProperty("expServerSelectionAvailability", settings.expServerSelectionAvailability.toString())

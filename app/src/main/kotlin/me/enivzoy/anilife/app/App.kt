@@ -95,7 +95,6 @@ import me.enivzoy.anilife.app.ui.AniLifeColors
 import me.enivzoy.anilife.app.ui.RemoteImages
 import me.enivzoy.anilife.app.ui.AppSidebar
 import me.enivzoy.anilife.app.ui.appEnter
-import me.enivzoy.anilife.app.ui.discoMode
 import me.enivzoy.anilife.app.ui.liquidGlass
 import me.enivzoy.anilife.app.ui.rememberAppScreenTransition
 import me.enivzoy.anilife.mpv.Mpv
@@ -551,7 +550,6 @@ fun AniLifeApp(
 
     Box(
         Modifier.fillMaxSize()
-            .discoMode(isSillyMode && settings.caveDiscoMode && screen !is Screen.Player)
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown &&
                     (event.isCtrlPressed || event.isMetaPressed) &&

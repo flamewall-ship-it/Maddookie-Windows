@@ -323,7 +323,7 @@ private enum class SettingsPage(
     val keywords: String,
 ) {
     Player("Player", "Playback, skipping, and how the player looks", Icons.Rounded.PlayCircle, "audio dubbed sub resume autoplay skip volume picture gpu hardware decoding performance"),
-    Cave("The Cave", "Cave appearance and sound", Icons.Rounded.VideoLibrary, "cave disco music"),
+    Cave("The Cave", "Cave appearance and sound", Icons.Rounded.VideoLibrary, "cave music"),
     Subtitles("Subtitles", "Captions, language, and text size", Icons.Rounded.Subtitles, "captions subtitles language text size"),
     Downloads("Downloads", "Where episodes are saved", Icons.Rounded.Download, "folder directory storage path"),
     Servers("Servers", "The video providers Maddookie plays through", Icons.Rounded.Dns, "providers streaming wasm servers extensions"),
@@ -355,7 +355,6 @@ private val settingSearchEntries = listOf(
     SettingSearchEntry("Player volume", SettingsPage.Player, "audio sound volume"),
 SettingSearchEntry("Keyboard shortcuts", SettingsPage.Player, "keys binding rebind shortcuts pause seek volume fullscreen"),
     SettingSearchEntry("GPU acceleration", SettingsPage.Player, "hardware decoding gpu graphics card cpu decoder performance"),
-    SettingSearchEntry("Disco mode", SettingsPage.Cave, "animation colors"),
     SettingSearchEntry("Music", SettingsPage.Cave, "sound soundtrack"),
     SettingSearchEntry("Incognito", SettingsPage.Cave, "privacy history progress discord logs"),
     SettingSearchEntry("Show captions by default", SettingsPage.Subtitles, "captions subtitles text default"),
@@ -1542,10 +1541,7 @@ private fun CaveSettings(
     SettingsRow("Incognito", "Don't save watching progress, update your accounts, or show what you're watching on Discord. App logging pauses until restart.") {
         SettingsSwitch(settings.caveIncognito) { enabled -> onSettingsChange { it.copy(caveIncognito = enabled) } }
     }
-    SettingsRow("Disco mode", "Animate the Cave with disco colours.") {
-        SettingsSwitch(settings.caveDiscoMode) { enabled -> onSettingsChange { it.copy(caveDiscoMode = enabled) } }
-    }
-    SettingsRow("Music", "Play the Cave soundtrack independently of disco mode.") {
+    SettingsRow("Music", "Play the Cave soundtrack.") {
         SettingsSwitch(settings.caveMusic) { enabled -> onSettingsChange { it.copy(caveMusic = enabled) } }
     }
     SettingsSection("Cave providers") {
