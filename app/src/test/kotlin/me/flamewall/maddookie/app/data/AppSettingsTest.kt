@@ -104,7 +104,7 @@ class AppSettingsTest {
         val settings = AppSettings()
 
         assertEquals(true, settings.discordPresenceEnabled)
-        assertEquals("1567301811604553728", settings.discordApplicationId)
+        assertEquals("1577972517589483551", settings.discordApplicationId)
     }
 
     @Test
