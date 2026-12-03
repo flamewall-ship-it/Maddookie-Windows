@@ -46,7 +46,7 @@ data class DiscordOAuthState(
 enum class DiscordOAuthStatus { DISCONNECTED, CONNECTING, CONNECTED, FAILED }
 
 object DiscordOAuth {
-    private const val CLIENT_ID = "1567301811604553728"
+    private const val CLIENT_ID = "1577972517589483551"
     private const val REDIRECT_URI = "http://localhost:2339/authenticate"
     private const val CALLBACK_PORT = 2339
     private const val AUTHORIZE_URL = "https://discord.com/api/oauth2/authorize"

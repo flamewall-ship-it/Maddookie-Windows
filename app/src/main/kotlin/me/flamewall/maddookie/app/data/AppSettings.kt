@@ -7,7 +7,7 @@ import java.io.File
 import java.nio.file.Path
 import java.util.Properties
 
-const val DEFAULT_DISCORD_APPLICATION_ID = "1567301811604553728"
+const val DEFAULT_DISCORD_APPLICATION_ID = "1577972517589483551"
 val gpuAccelerationModes = setOf("auto", "off")
 
 enum class HomeSection(val label: String) {
