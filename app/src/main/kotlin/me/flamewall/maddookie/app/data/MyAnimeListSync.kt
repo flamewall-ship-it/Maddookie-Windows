@@ -61,7 +61,7 @@ object MyAnimeListSync {
     private val mutableConfigured = MutableStateFlow(false)
     val configured = mutableConfigured.asStateFlow()
     @Volatile private var clientId: String = DEFAULT_CLIENT_ID
-    private const val DEFAULT_CLIENT_ID = "0e98545d5b71fdaad927ef2e8e388396"
+    private const val DEFAULT_CLIENT_ID = "54170ee508579b24727ddd2a1692376b"
     @Volatile private var tokens: Tokens? = readTokens()
 
     fun configure() {
