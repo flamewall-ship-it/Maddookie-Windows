@@ -229,7 +229,7 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             glassBlurIntensity = properties.getProperty("glassBlurIntensity", "1.0").toFloatOrNull() ?: 1f,
             glassTransparency = properties.getProperty("glassTransparency", "0.5").toFloatOrNull() ?: 0.5f,
             glassHighlightIntensity = properties.getProperty("glassHighlightIntensity", "1.0").toFloatOrNull() ?: 1f,
-            discordApplicationId = properties.getProperty("discordApplicationId", DEFAULT_DISCORD_APPLICATION_ID),
+            discordApplicationId = properties.getProperty("discordApplicationId", DEFAULT_DISCORD_APPLICATION_ID).let { if (it == "1567301811604553728") DEFAULT_DISCORD_APPLICATION_ID else it },
             homeSectionOrder = HomeSection.parseOrder(properties.getProperty("homeSectionOrder")),
             hiddenHomeSections = HomeSection.parseHidden(properties.getProperty("hiddenHomeSections")),
             captionTextColor = properties.getProperty("captionTextColor", "#FFFFFF"),
