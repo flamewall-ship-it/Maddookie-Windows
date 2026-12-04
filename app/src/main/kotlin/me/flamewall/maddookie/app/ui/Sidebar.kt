@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,13 +123,6 @@ fun AppSidebar(
                 }
                 Spacer(Modifier.height(gap))
             }
-            NavIcon(
-                Icons.Rounded.VisibilityOff,
-                if (sillyMode) "Leave The Cave" else "Enter The Cave",
-                selected = sillyMode,
-                size = iconSize,
-            ) { onSillyMode() }
-            Spacer(Modifier.height(gap))
             if (!sillyMode) {
                 NavIcon(Icons.Rounded.Person, "Profile", selected = current is Screen.Profile, size = iconSize) { onNavigate(Screen.Profile) }
                 Spacer(Modifier.height(gap))

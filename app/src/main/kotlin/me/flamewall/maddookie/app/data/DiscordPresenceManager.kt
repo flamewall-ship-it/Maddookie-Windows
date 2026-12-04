@@ -130,6 +130,9 @@ data class DiscordPresenceState(
 internal fun anilistMediaUrl(animeId: Long): String? =
     animeId.takeIf { it > 0 }?.let { "https://anilist.co/anime/$it" }
 
+const val MADDOOKIE_ICON_URL =
+    "https://raw.githubusercontent.com/flamewall-ship-it/Maddookie-Windows/main/app/src/main/resources/maddookie-icon.png"
+
 /** The idle card, kept for the Settings preview and for "nothing playing" reports. */
 internal fun buildDiscordPresenceActivity(
     target: DiscordPresenceTarget?,
@@ -151,6 +154,7 @@ internal fun buildDiscordPresenceActivity(
         .type(ActivityType.WATCHING)
         .details(details.discordText())
         .state(state.discordText())
+        .largeImage(MADDOOKIE_ICON_URL, "Maddookie")
         .apply { startedAt(startedAt) }
         .build()
 }
