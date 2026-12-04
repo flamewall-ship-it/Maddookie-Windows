@@ -1,4 +1,4 @@
-﻿package me.flamewall.maddookie.app.screens
+package me.flamewall.maddookie.app.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -51,7 +51,6 @@ import me.flamewall.maddookie.app.data.AnimeEpisode
 import me.flamewall.maddookie.app.data.AnimeVideoProviders
 import me.flamewall.maddookie.app.data.AnimeVideoSource
 import me.flamewall.maddookie.app.data.AniListRepository
-import me.flamewall.maddookie.app.data.AniListSync
 import me.flamewall.maddookie.app.data.ContinueStoreInstance
 import me.flamewall.maddookie.app.data.LocalEpisode
 import me.flamewall.maddookie.app.data.LocalPlayback
@@ -112,9 +111,11 @@ fun AnimeWatchScreen(
     val anilistId = detail.id
     val title = detail.title
     val currentServerPriority by rememberUpdatedState(serverPriority)
-    val aniListEntries by AniListSync.entries.collectAsState()
+    val aniListEntries by me.flamewall.maddookie.app.data.TrackingAccount.entries.collectAsState()
     val continueEntries by continueStore.entries.collectAsState()
-    val watchedEpisodes = if (caveMode) 0 else aniListEntries.firstOrNull { it.anime.id == anilistId }?.progress ?: 0
+    val watchedEpisodes = if (caveMode) 0 else aniListEntries.firstOrNull {
+        it.anime.id == anilistId || (it.malId != null && it.malId == detail.malId)
+    }?.progress ?: 0
     val continueProgress = if (privatePlayback) null else continueEntries.firstOrNull { it.anime.id == anilistId }?.progress
     var episodes by remember(anilistId) { mutableStateOf<List<AnimeEpisode>>(emptyList()) }
     var loading by remember(anilistId) { mutableStateOf(true) }

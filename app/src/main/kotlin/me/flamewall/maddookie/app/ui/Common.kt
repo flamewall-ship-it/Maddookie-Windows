@@ -337,6 +337,7 @@ object MaddookieIcon {
     private val cache = HashMap<Int, ImageBitmap>()
 
     private fun resourcePath(pixels: Int): String = when {
+        pixels <= 32 -> "/maddookie-32.png"
         pixels <= 48 -> "/maddookie-48.png"
         pixels <= 64 -> "/maddookie-64.png"
         pixels <= 128 -> "/maddookie-128.png"

@@ -1,4 +1,4 @@
-﻿package me.flamewall.maddookie.app.data
+package me.flamewall.maddookie.app.data
 
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -126,12 +126,13 @@ data class DiscordPresenceState(
         }
 }
 
+/** Publicly hosted Maddookie icon used as the presence image when idling. */
+const val MADDOOKIE_ICON_URL =
+    "https://raw.githubusercontent.com/flamewall-ship-it/Maddookie-Windows/main/app/src/main/resources/maddookie-icon.png"
+
 /** AniList media page for a known AniList id; returns null for local/unknown entries. */
 internal fun anilistMediaUrl(animeId: Long): String? =
     animeId.takeIf { it > 0 }?.let { "https://anilist.co/anime/$it" }
-
-const val MADDOOKIE_ICON_URL =
-    "https://raw.githubusercontent.com/flamewall-ship-it/Maddookie-Windows/main/app/src/main/resources/maddookie-icon.png"
 
 /** The idle card, kept for the Settings preview and for "nothing playing" reports. */
 internal fun buildDiscordPresenceActivity(

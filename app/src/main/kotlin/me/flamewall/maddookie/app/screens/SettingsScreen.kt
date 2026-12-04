@@ -383,6 +383,8 @@ SettingSearchEntry("Keyboard shortcuts", SettingsPage.Player, "keys binding rebi
     SettingSearchEntry("Export MyAnimeList XML", SettingsPage.Data, "mal export xml list"),
     SettingSearchEntry("Import MyAnimeList XML", SettingsPage.Data, "mal import xml list"),
     SettingSearchEntry("Play startup intro", SettingsPage.App, "animation splash opening startup"),
+    SettingSearchEntry("Minimize to System Tray", SettingsPage.App, "tray close window minimize background"),
+    SettingSearchEntry("Strict Filter", SettingsPage.Content, "ecchi 18+ adult filter block"),
     SettingSearchEntry("About Maddookie", SettingsPage.About, "app version metadata player credits shortcuts"),
 )
 
@@ -1796,7 +1798,7 @@ private fun AccountSettings(
         modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
     )
     DiscordProfilePreview(
-        displayName = oauthState.user?.displayName ?: discordState.accountName ?: "FleurdelysLover",
+        displayName = oauthState.user?.displayName ?: discordState.accountName ?: "flamewall",
         username = oauthState.user?.username ?: discordState.username ?: "flamewall",
         avatarUrl = oauthState.user?.avatarUrl ?: discordState.avatarUrl,
         activityDetails = "On S01E11",
@@ -1811,7 +1813,17 @@ private fun AccountSettings(
         )
     }
     DiscordOAuthSection()
-    SettingsNote("MyAnimeList sync is available from Profile after signing in.")
+    SettingsRow(
+        "Tracking provider",
+        "Which linked account supplies the library, list edits and profile. Progress still goes to every linked account.",
+    ) {
+        SettingsSegmented(
+            choices = listOf("AUTO" to "Auto", "ANI_LIST" to "AniList", "MY_ANIME_LIST" to "MyAnimeList"),
+            selected = settings.trackingProvider,
+            onSelect = { value -> onSettingsChange { it.copy(trackingProvider = value) } },
+        )
+    }
+    SettingsNote("Link AniList or MyAnimeList from Profile. The selected provider drives the library, list editing and profile stats; playback progress is sent to every linked account.")
 }
 
 @Composable
@@ -1833,6 +1845,14 @@ private fun ContentSettings(settings: AppSettings, onSettingsChange: ((AppSettin
             selected = settings.titleLanguage,
             onSelect = { value -> onSettingsChange { it.copy(titleLanguage = value) } },
         )
+    }
+    SettingsRow(
+        "Strict Filter",
+        "Blocks Ecchi and 18+ content.",
+    ) {
+        SettingsSwitch(settings.strictFilter) { enabled ->
+            onSettingsChange { it.copy(strictFilter = enabled) }
+        }
     }
 }
 
@@ -2254,6 +2274,14 @@ private fun AppSettingsPage(
             "Show the Maddookie splash animation when the app opens.",
         ) {
             SettingsSwitch(settings.playIntro) { enabled -> onSettingsChange { it.copy(playIntro = enabled) } }
+        }
+        SettingsRow(
+            "Minimize to System Tray",
+            "Closing the window will hide Maddookie in the system tray instead of quitting. Use the tray icon to reopen or quit.",
+        ) {
+            SettingsSwitch(settings.minimizeToTray) { enabled ->
+                onSettingsChange { it.copy(minimizeToTray = enabled) }
+            }
         }
     }
 
