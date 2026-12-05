@@ -82,6 +82,8 @@ data class AppSettings(
     val aniListSubmitPercent: Int = 80,
     /** Add titles saved by a restore or an import to the signed-in account's Plan to Watch. */
     val syncSavedToAccount: Boolean = true,
+    /** AUTO, ANI_LIST or MY_ANIME_LIST. AUTO follows the only linked provider. */
+    val trackingProvider: String = "AUTO",
     val captionFont: String = "sans-serif",
     val captionFontFile: String = "",
     val buttonColor: String = "#87D66A",
@@ -99,6 +101,7 @@ data class AppSettings(
     val appFontFile: String = "",
     val downloadDirectory: String? = null,
     val playIntro: Boolean = true,
+    val minimizeToTray: Boolean = true,
     val titleLanguage: String = "english",
     val discordPresenceEnabled: Boolean = true,
     val highRefreshRateUi: Boolean = false,
@@ -141,6 +144,7 @@ data class AppSettings(
     val autoDetectSettleSeconds: Int = 45,
     val caveMusic: Boolean = true,
     val caveIncognito: Boolean = false,
+    val strictFilter: Boolean = false,
 ) {
     val subtitleAppearance: SubtitleAppearance
         get() = SubtitleAppearance(
@@ -187,6 +191,7 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             aniListSubmitPercent = properties.getProperty("aniListSubmitPercent", "80")
                 .toIntOrNull()?.coerceIn(1, 100) ?: 80,
             syncSavedToAccount = properties.getProperty("syncSavedToAccount", "true").toBooleanStrictOrNull() ?: true,
+            trackingProvider = properties.getProperty("trackingProvider", "AUTO"),
             resumePlayback = properties.getProperty("resumePlayback", "true").toBooleanStrictOrNull() ?: true,
             fullscreenOnPlayback = properties.getProperty("fullscreenOnPlayback", "true").toBooleanStrictOrNull() ?: true,
             playbackBufferSize = properties.getProperty("playbackBufferSize", "auto"),
@@ -218,6 +223,7 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             appFontFile = resolvePortableFontPath(properties.getProperty("appFontFile", ""), System.getProperty("os.name"), portableUserDataDirectory()),
             downloadDirectory = properties.getProperty("downloadDirectory")?.takeIf(String::isNotBlank),
             playIntro = properties.getProperty("playIntro", "true").toBooleanStrictOrNull() ?: true,
+            minimizeToTray = properties.getProperty("minimizeToTray", "true").toBooleanStrictOrNull() ?: true,
             titleLanguage = properties.getProperty("titleLanguage") ?: if (properties.getProperty("preferEnglishTitles", "true").toBooleanStrictOrNull() ?: true) "english" else "romaji",
             discordPresenceEnabled = properties.getProperty("discordPresenceEnabled", "true").toBooleanStrictOrNull() ?: true,
             highRefreshRateUi = properties.getProperty("highRefreshRateUi", "false").toBooleanStrictOrNull() ?: false,
@@ -253,6 +259,7 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             expDiagnosticLogging = properties.getProperty("expDiagnosticLogging", "false").toBooleanStrictOrNull() ?: false,
             caveMusic = properties.getProperty("caveMusic", "true").toBooleanStrictOrNull() ?: true,
             caveIncognito = properties.getProperty("caveIncognito", "false").toBooleanStrictOrNull() ?: false,
+            strictFilter = properties.getProperty("strictFilter", "false").toBooleanStrictOrNull() ?: false,
             expServerSelectionAvailability = properties.getProperty("expServerSelectionAvailability", "false").toBooleanStrictOrNull() ?: false,
             expSmartDownloads = properties.getProperty("expSmartDownloads", "false").toBooleanStrictOrNull() ?: false,
             expSmartDownloadsFast4K = properties.getProperty("expSmartDownloadsFast4K", "false").toBooleanStrictOrNull() ?: false,
@@ -286,6 +293,7 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             setProperty("autoplayNextEpisode", settings.autoplayNextEpisode.toString())
             setProperty("aniListSubmitPercent", settings.aniListSubmitPercent.toString())
             setProperty("syncSavedToAccount", settings.syncSavedToAccount.toString())
+            setProperty("trackingProvider", settings.trackingProvider)
             setProperty("resumePlayback", settings.resumePlayback.toString())
             setProperty("fullscreenOnPlayback", settings.fullscreenOnPlayback.toString())
             setProperty("playbackBufferSize", settings.playbackBufferSize)
@@ -316,6 +324,7 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             setProperty("appFontFile", settings.appFontFile)
             settings.downloadDirectory?.let { setProperty("downloadDirectory", it) }
             setProperty("playIntro", settings.playIntro.toString())
+            setProperty("minimizeToTray", settings.minimizeToTray.toString())
             setProperty("titleLanguage", settings.titleLanguage)
             setProperty("discordPresenceEnabled", settings.discordPresenceEnabled.toString())
             setProperty("highRefreshRateUi", settings.highRefreshRateUi.toString())
@@ -351,6 +360,7 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             setProperty("expDiagnosticLogging", settings.expDiagnosticLogging.toString())
             setProperty("caveMusic", settings.caveMusic.toString())
             setProperty("caveIncognito", settings.caveIncognito.toString())
+            setProperty("strictFilter", settings.strictFilter.toString())
             setProperty("expServerSelectionAvailability", settings.expServerSelectionAvailability.toString())
             setProperty("expSmartDownloads", settings.expSmartDownloads.toString())
             setProperty("expSmartDownloadsFast4K", settings.expSmartDownloadsFast4K.toString())

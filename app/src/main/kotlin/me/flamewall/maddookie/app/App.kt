@@ -81,6 +81,8 @@ import me.flamewall.maddookie.app.screens.ProfileScreen
 import me.flamewall.maddookie.app.screens.NotificationsScreen
 import me.flamewall.maddookie.app.data.MyAnimeListSync
 import me.flamewall.maddookie.app.data.AniListSync
+import me.flamewall.maddookie.app.data.TrackingAccount
+import me.flamewall.maddookie.app.data.trackingProviderFromSetting
 import me.flamewall.maddookie.app.data.currentAppVersion
 import me.flamewall.maddookie.app.data.MpvBootstrap
 import me.flamewall.maddookie.app.data.NoticeStoreInstance
@@ -169,6 +171,11 @@ fun MaddookieApp(
             videoProviders = normalVideoProviders,
         )
     }
+    LaunchedEffect(repository) {
+        TrackingAccount.cardResolver = { malIds ->
+            repository.lookupCards(malIds, byMalId = true, failFast = false).cards
+        }
+    }
     val mediaProviders = remember { ProviderCatalog() }
     val discordPresence = remember { DiscordPresenceManager() }
     val releaseNotifier = remember(repository) { ReleaseNotifier(repository) }
@@ -209,6 +216,12 @@ fun MaddookieApp(
         MyAnimeListSync.configure()
         MyAnimeListSync.restore()
         DiscordOAuth.restore()
+    }
+    LaunchedEffect(settings.trackingProvider) {
+        TrackingAccount.setPreferred(trackingProviderFromSetting(settings.trackingProvider))
+    }
+    LaunchedEffect(isSillyMode, settings.strictFilter) {
+        repository.setContentFilter(disco = isSillyMode, strict = settings.strictFilter)
     }
     LaunchedEffect(settings.expDiagnosticLogging) {
         if (me.flamewall.maddookie.app.data.DiagnosticLogging.active) MemoryProfiler.start(this) else MemoryProfiler.stop()
@@ -577,7 +590,6 @@ fun MaddookieApp(
                         discordPresence.clear()
                     }
                     isSillyMode = !isSillyMode
-                    repository.setOnlyAdult(isSillyMode)
                     backStack.clear()
                     screen = Screen.Home
                 },
@@ -679,7 +691,11 @@ fun MaddookieApp(
                         notifier = releaseNotifier,
                         onOpenAnime = { navigateTo(Screen.Detail(it)) },
                     )
-                    Screen.Profile -> ProfileScreen(onOpenAnime = { navigateTo(Screen.Detail(it)) })
+                    Screen.Profile -> ProfileScreen(
+                        settings = settings,
+                        onSettingsChange = ::updateSettings,
+                        onOpenAnime = { navigateTo(Screen.Detail(it)) },
+                    )
                     Screen.Downloads -> if (isSillyMode) me.flamewall.maddookie.app.screens.CaveDownloadsScreen(
                         downloads = caveDownloads,
                         onPlay = { entry -> navigateTo(localPlayerScreen(entry.anime.toDetail(), entry)) },

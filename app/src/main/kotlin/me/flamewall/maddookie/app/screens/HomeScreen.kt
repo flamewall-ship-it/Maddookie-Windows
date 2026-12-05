@@ -1,4 +1,4 @@
-﻿package me.flamewall.maddookie.app.screens
+package me.flamewall.maddookie.app.screens
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
@@ -64,7 +64,6 @@ import androidx.compose.ui.window.DialogProperties
 import me.flamewall.maddookie.app.data.AniListRepository
 import me.flamewall.maddookie.app.data.AppSettings
 import me.flamewall.maddookie.app.data.AniListListStatus
-import me.flamewall.maddookie.app.data.AniListSync
 import me.flamewall.maddookie.app.data.ContinueStoreInstance
 import me.flamewall.maddookie.app.data.HomeSection
 import me.flamewall.maddookie.app.data.isUpscaled
@@ -103,7 +102,7 @@ fun HomeScreen(
         mutableStateOf<LoadState<Home>>(repository.cachedHome()?.let { LoadState.Ready(it) } ?: LoadState.Loading)
     }
 
-    LaunchedEffect(attempt) {
+    LaunchedEffect(attempt, settings.strictFilter, caveMode) {
         val cached = repository.cachedHome()
         if (cached == null || attempt > 0) state = LoadState.Loading
         when (val result = loadState { repository.home(force = cached != null || attempt > 0) }) {
@@ -139,14 +138,20 @@ private fun HomeContent(
     caveLibrary: me.flamewall.maddookie.app.data.LocalLibraryStore?,
 ) {
     val storedEntries by continueStore.entries.collectAsState()
-    val continueEntries = if (caveMode && settings.caveIncognito) emptyList() else storedEntries.filter { it.anime.isAdult == caveMode }
+    val continueEntries = if (caveMode && settings.caveIncognito) emptyList() else storedEntries.filter {
+        it.anime.isAdult == caveMode &&
+            (caveMode || !settings.strictFilter || it.anime.genres.none { genre -> genre.equals("Ecchi", ignoreCase = true) })
+    }
     val storedLibraryEntries by (caveLibrary?.entries ?: repository.library.entries).collectAsState()
-    val libraryEntries = storedLibraryEntries.filter { it.isAdult == caveMode }
+    val libraryEntries = storedLibraryEntries.filter {
+        it.isAdult == caveMode &&
+            (caveMode || !settings.strictFilter || it.genres.none { genre -> genre.equals("Ecchi", ignoreCase = true) })
+    }
     val localEpisodes by repository.localEpisodes.collectAsState()
     val upscaledIds = remember(localEpisodes, caveMode) {
         if (caveMode) emptySet() else localEpisodes.filter { it.isUpscaled() }.mapTo(mutableSetOf()) { it.anime.id }
     }
-    val aniListEntries by AniListSync.entries.collectAsState()
+    val aniListEntries by me.flamewall.maddookie.app.data.TrackingAccount.entries.collectAsState()
     LaunchedEffect(aniListEntries, caveMode) {
         if (!caveMode) aniListEntries.filter { it.status == AniListListStatus.CURRENT && !it.anime.isAdult }.forEach { entry ->
             continueStore.upsertFromAniList(entry.anime, entry.progress)

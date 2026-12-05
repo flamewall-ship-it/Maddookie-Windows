@@ -17,6 +17,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.isTraySupported
+import androidx.compose.ui.window.rememberTrayState
+import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.sun.jna.Library
@@ -34,6 +39,7 @@ import me.flamewall.maddookie.app.ui.GlassShowcase
 import me.flamewall.maddookie.app.ui.ProvideHighRefresh
 import me.flamewall.maddookie.app.ui.FrameProbe
 import me.flamewall.maddookie.app.data.AppSettingsStore
+import me.flamewall.maddookie.app.data.AppSettings
 import me.flamewall.maddookie.app.data.DiagnosticLogging
 import me.flamewall.maddookie.app.data.DependencyManager
 import me.flamewall.maddookie.app.data.DirectMediaDownloader
@@ -163,9 +169,45 @@ fun main() {
     val windowedStyle = remember { androidx.compose.runtime.mutableStateOf<Long?>(null) }
     val windowedScale = remember { androidx.compose.runtime.mutableStateOf<AffineTransform?>(null) }
     val icon = remember { loadWindowIcon() }
+    val trayState = rememberTrayState()
+    val traySupported = remember { isTraySupported }
+    var isQuitting by remember { mutableStateOf(false) }
+
+    if (traySupported) {
+        Tray(
+            state = trayState,
+            icon = trayIcon(),
+            tooltip = "Maddookie",
+            onAction = {
+                restoreMainWindow()
+            },
+            menu = {
+                Item("Open Maddookie", onClick = {
+                    restoreMainWindow()
+                })
+                Separator()
+                Item("Exit", onClick = {
+                    isQuitting = true
+                    exitApplication()
+                })
+            },
+        )
+    }
 
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = {
+            if (closeActionFor(appSettings, traySupported, isQuitting) == CloseAction.HideToTray) {
+                hideToTray()
+                trayState.sendNotification(
+                    androidx.compose.ui.window.Notification(
+                        title = "Maddookie is still running",
+                        message = "Maddookie was minimized to the system tray.",
+                    ),
+                )
+            } else {
+                exitApplication()
+            }
+        },
         title = "Maddookie",
         state = state,
         icon = icon,
@@ -421,6 +463,30 @@ private fun minimumWindowSize(): Dimension {
 }
 
  
+internal enum class CloseAction { HideToTray, Quit }
+
+internal fun closeActionFor(settings: AppSettings, traySupported: Boolean, quitting: Boolean): CloseAction =
+    if (settings.minimizeToTray && traySupported && !quitting) CloseAction.HideToTray else CloseAction.Quit
+
+private fun hideToTray() {
+    EventQueue.invokeLater { mainWindow?.isVisible = false }
+}
+
+private fun restoreMainWindow() {
+    EventQueue.invokeLater {
+        val window = mainWindow ?: return@invokeLater
+        if (window is javax.swing.JFrame && window.state == javax.swing.JFrame.ICONIFIED) {
+            window.state = javax.swing.JFrame.NORMAL
+        }
+        window.isVisible = true
+        window.toFront()
+        window.requestFocus()
+    }
+}
+
+internal fun trayIcon(): Painter =
+    MaddookieIcon.load(32)?.let(::BitmapPainter) ?: ColorPainter(androidx.compose.ui.graphics.Color(0xFF87D66A))
+
 private fun loadWindowIcon(): BitmapPainter? = MaddookieIcon.load(64)?.let(::BitmapPainter)
 
  

@@ -83,12 +83,12 @@ private object DiscordCardTokens {
 
 @Composable
 fun DiscordProfilePreview(
-    displayName: String = "FleurdelysLover",
+    displayName: String = "flamewall",
     username: String = "flamewall",
     avatarUrl: String? = DiscordCardTokens.DefaultAvatarUrl,
     statusThought: String = "it means nothing even if your the most beautiful...",
-    subtitle: String = "enivzoy | king orchestra | l's cumbucket",
-    bio: String = "my rods pretty long",
+    subtitle: String = "Maddookie",
+    bio: String = "Watching anime on Maddookie",
     activityDetails: String = "On S01E11",
     activityArtworkUrl: String? = null,
     modifier: Modifier = Modifier,
