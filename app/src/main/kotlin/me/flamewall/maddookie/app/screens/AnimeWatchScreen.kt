@@ -100,6 +100,9 @@ fun AnimeWatchScreen(
     repository: AniListRepository,
     providers: AnimeVideoProviders,
     initialEpisode: Double? = null,
+    initialDub: Boolean = false,
+    preferredLanguage: String? = null,
+    fallbackLanguage: String? = null,
     serverSelectionEnabled: Boolean = false,
     serverPriority: List<me.flamewall.maddookie.app.data.ServerPreference> = emptyList(),
     caveMode: Boolean = false,
@@ -127,7 +130,7 @@ fun AnimeWatchScreen(
     var playWhenResolved by remember(anilistId, initialEpisode, serverSelectionEnabled) {
         mutableStateOf(initialEpisode.takeUnless { serverSelectionEnabled })
     }
-    var dub by remember(anilistId) { mutableStateOf(false) }
+    var dub by remember(anilistId) { mutableStateOf(initialDub) }
     val storedLocalEntries by repository.localEpisodes.collectAsState()
     val localEntries = if (caveMode) emptyList() else storedLocalEntries
     var onlineOverride by remember(anilistId, selectedEpisode) { mutableStateOf(false) }
@@ -226,7 +229,15 @@ fun AnimeWatchScreen(
         )
     }
 
-    LaunchedEffect(anilistId, activeEpisode, resolveAttempt, episodes.isNotEmpty(), localEntry) {
+    LaunchedEffect(
+        anilistId,
+        activeEpisode,
+        resolveAttempt,
+        episodes.isNotEmpty(),
+        localEntry,
+        preferredLanguage,
+        fallbackLanguage,
+    ) {
         if (activeEpisode == null || episodes.isEmpty()) return@LaunchedEffect
         val local = localEntry
         if (local != null) {
@@ -240,6 +251,7 @@ fun AnimeWatchScreen(
             return@LaunchedEffect
         }
         val startedAt = System.nanoTime()
+        resolving = activeEpisode
         try {
             val resolved = providers.sources(
                 anilistId = anilistId,
@@ -247,6 +259,9 @@ fun AnimeWatchScreen(
                 titles = listOfNotNull(detail.title, detail.titleRomaji, detail.titleNative) + detail.synonyms,
                 episode = activeEpisode,
                 dub = dub,
+                adult = caveMode || me.flamewall.maddookie.app.data.adultProviderLookup(detail.isAdult, detail.genres),
+                language = preferredLanguage,
+                fallbackLanguage = fallbackLanguage,
             )
             val enabled = me.flamewall.maddookie.app.data.prioritizeServers(resolved, currentServerPriority)
             sources = enabled
@@ -464,28 +479,37 @@ fun AnimeWatchScreen(
                         if (caveMode) CaveSearchFallback(title)
                     }
                     else -> {
-                        val grouped = sources.groupBy { it.resolvedLanguage }
+                        val grouped = sources.groupBy {
+                            val kind = it.audioKind ?: if (it.audio.equals("Dub", true)) "dub" else "original"
+                            kind to it.resolvedLanguage
+                        }
                         val serverListState = rememberLazyListState()
                         Box(Modifier.weight(1f)) {
                             LazyColumn(Modifier.fillMaxSize(), state = serverListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                grouped.forEach { (language, langSources) ->
-                                    if (true) {
-                                        item(key = "lang-$language") {
-                                            Text(
-                                                language.uppercase(),
-                                                color = MaddookieColors.MutedForeground,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = 1.5.sp,
-                                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                                            )
-                                        }
+                                grouped.forEach { (group, langSources) ->
+                                    val (kind, language) = group
+                                    val kindLabel = langSources.firstOrNull()?.audioKindLabel ?: kind
+                                    item(key = "audio-$kind-$language") {
+                                        Text(
+                                            "$kindLabel · $language".uppercase(),
+                                            color = MaddookieColors.MutedForeground,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.5.sp,
+                                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                                        )
                                     }
-                                    items(langSources, key = { "${it.provider}:${it.audio}:${it.server}:${it.url}" }) { source ->
+                                    items(
+                                        langSources,
+                                        key = { "${it.provider}:${it.audio}:${it.server}:${it.url}:${it.language}:${it.audioKind}" },
+                                    ) { source ->
                                         ServerRow(source = source) {
                                             val serverName = source.server.takeIf(String::isNotBlank) ?: source.provider
                                             ActionBreadcrumbs.record("Clicked server: $serverName")
-                                            logger.info { "server selected provider=${source.provider} server=${source.server} quality=${source.quality}" }
+                                            logger.info {
+                                            "server selected provider=${source.provider} server=${source.server} " +
+                                                "quality=${source.quality} headers=${source.headers.keys.sorted().joinToString(",")}"
+                                        }
                                             playSource(activeEpisode, source, sources)
                                         }
                                     }
@@ -619,10 +643,25 @@ private fun ServerRow(source: AnimeVideoSource, onClick: () -> Unit) {
             .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(13.dp)).padding(13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(source.provider, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    source.provider,
+                    Modifier.weight(1f, fill = false),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                SourceBadge(
+                    source.audioKindLabel.uppercase(),
+                    if (source.audioKindLabel.contains("Dub", true)) MaddookieColors.Gold else MaddookieColors.Primary,
+                )
+                SourceBadge(source.resolvedLanguage, Color.White.copy(alpha = 0.72f))
+            }
             Text(
-                listOfNotNull(source.server.takeIf(String::isNotBlank), source.quality, source.format.uppercase(), source.audio).joinToString(" · "),
+                listOfNotNull(source.server.takeIf(String::isNotBlank), source.quality, source.format.uppercase()).joinToString(" · "),
                 color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
@@ -632,6 +671,18 @@ private fun ServerRow(source: AnimeVideoSource, onClick: () -> Unit) {
             Text("Play", modifier = Modifier.padding(start = 4.dp), fontSize = 12.sp)
         }
     }
+}
+
+@Composable
+private fun SourceBadge(text: String, color: Color) {
+    Text(
+        text,
+        Modifier.clip(CircleShape).background(color.copy(alpha = 0.14f)).padding(horizontal = 7.dp, vertical = 2.dp),
+        color = color,
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+    )
 }
 
 @Composable

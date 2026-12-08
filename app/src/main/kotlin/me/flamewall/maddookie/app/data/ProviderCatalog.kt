@@ -15,7 +15,12 @@ import java.nio.file.Path
 class ProviderCatalog(
     private val files: WasmProviderFileStore = WasmProviderFileStore(),
 ) {
-    private val loader by lazy { WasmAnimeProviders(files) }
+    private val loader by lazy {
+        WasmAnimeProviders(
+            files = files,
+            providerFiles = WasmAnimeProviders.BUNDLED_PROVIDER_FILES,
+        )
+    }
 
     /** The built-in catalog integration and bundled modules, including initialization failures. */
     suspend fun bundled(): List<ProviderInfo> = withContext(Dispatchers.IO) {

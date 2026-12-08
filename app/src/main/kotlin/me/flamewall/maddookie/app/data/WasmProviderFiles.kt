@@ -47,6 +47,16 @@ class WasmProviderFileStore(private val directory: Path = providerDirectory()) {
         }
     }
 
+    suspend fun hasModules(): Boolean = withContext(Dispatchers.IO) {
+        if (!Files.isDirectory(directory)) return@withContext false
+        Files.list(directory).use { paths ->
+            paths.anyMatch { path ->
+                val name = path.fileName.toString()
+                Files.isRegularFile(path) && name.endsWith(".wasm", true) && !name.startsWith(".")
+            }
+        }
+    }
+
     suspend fun import(source: Path): ImportedWasmProvider = withContext(Dispatchers.IO) {
         val normalizedSource = source.toAbsolutePath().normalize()
         require(Files.isRegularFile(normalizedSource)) { "Select an existing provider file." }
@@ -187,8 +197,6 @@ class WasmProviderFileStore(private val directory: Path = providerDirectory()) {
         .ifBlank { "provider" }
 
     companion object {
-        fun cave(): WasmProviderFileStore = WasmProviderFileStore(providerDirectory().resolveSibling("cave-providers"))
-
         private const val WASM_HEADER_SIZE = 8L
         private val WASM_CORE_HEADER = byteArrayOf(0, 0x61, 0x73, 0x6d, 1, 0, 0, 0)
         private val WASM_COMPONENT_HEADER = byteArrayOf(0, 0x61, 0x73, 0x6d, 0x0d, 0, 1, 0)

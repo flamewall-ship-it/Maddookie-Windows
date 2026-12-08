@@ -63,6 +63,8 @@ import me.flamewall.maddookie.app.ui.LoadState
 import me.flamewall.maddookie.app.ui.PageScrollbar
 import me.flamewall.maddookie.app.ui.PosterSkeleton
 import me.flamewall.maddookie.app.ui.loadState
+import me.flamewall.maddookie.app.ui.UiText
+import me.flamewall.maddookie.app.ui.uiText
 import me.flamewall.maddookie.core.model.AnimeCard
 import me.flamewall.maddookie.core.model.GENRES
 import me.flamewall.maddookie.core.model.SearchPage
@@ -126,18 +128,18 @@ fun BrowseScreen(
     }
 
     val label = when {
-        query.isNotBlank() && genre != null -> "\"${query.trim()}\" in $genre"
-        query.isNotBlank() -> "Results for \"${query.trim()}\""
-        genre != null -> "Popular in $genre"
-        else -> "Trending now"
+        query.isNotBlank() && genre != null -> uiText(UiText.QUERY_IN_GENRE, query.trim(), genre!!)
+        query.isNotBlank() -> uiText(UiText.RESULTS_FOR, query.trim())
+        genre != null -> uiText(UiText.POPULAR_IN, genre!!)
+        else -> uiText(UiText.TRENDING_NOW)
     }
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(start = 32.dp, end = 32.dp, top = 30.dp)) {
-            Text("Browse", color = MaddookieColors.Foreground, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Text(uiText(UiText.BROWSE), color = MaddookieColors.Foreground, fontSize = 30.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Search AniList's catalogue of anime",
+                text = uiText(UiText.BROWSE_DESCRIPTION),
                 color = MaddookieColors.MutedForeground,
                 fontSize = 14.sp,
             )
@@ -148,7 +150,7 @@ fun BrowseScreen(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                GenreChip(label = "All", selected = genre == null) { genre = null }
+                GenreChip(label = uiText(UiText.ALL), selected = genre == null) { genre = null }
                 GENRES.filter { it != "Hentai" }.forEach { item ->
                     GenreChip(label = item, selected = genre == item) {
                         genre = if (genre == item) null else item
@@ -165,7 +167,7 @@ fun BrowseScreen(
             val count = (state as? LoadState.Ready)?.value?.results?.size
             if (count != null) {
                 Spacer(Modifier.width(8.dp))
-                Text("· $count titles", color = MaddookieColors.MutedForeground.copy(alpha = 0.7f), fontSize = 12.sp)
+                Text(uiText(UiText.TITLE_COUNT, count), color = MaddookieColors.MutedForeground.copy(alpha = 0.7f), fontSize = 12.sp)
             }
         }
 
@@ -180,8 +182,8 @@ fun BrowseScreen(
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             EmptyPanel(
                                 icon = Icons.Rounded.SearchOff,
-                                title = "No titles found",
-                                message = "Try a different spelling, or clear the genre filter.",
+                                title = uiText(UiText.NO_TITLES),
+                                message = uiText(UiText.TRY_SEARCH),
                             )
                         }
                     } else {
@@ -323,7 +325,7 @@ private fun SearchField(value: String, onValueChange: (String) -> Unit) {
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) {
-                        Text("Search anime…", color = MaddookieColors.MutedForeground, fontSize = 15.sp)
+                        Text(uiText(UiText.SEARCH_ANIME), color = MaddookieColors.MutedForeground, fontSize = 15.sp)
                     }
                     innerTextField()
                 }
@@ -338,7 +340,7 @@ private fun SearchField(value: String, onValueChange: (String) -> Unit) {
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Clear search",
+                            contentDescription = uiText(UiText.CLEAR_SEARCH),
                             tint = MaddookieColors.MutedForeground,
                             modifier = Modifier.size(16.dp),
                         )

@@ -1,11 +1,23 @@
-﻿package me.flamewall.maddookie.app.data
+package me.flamewall.maddookie.app.data
 
 import androidx.compose.ui.input.key.Key
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.Locale
 import java.util.Properties
+import java.util.UUID
+import me.flamewall.maddookie.app.ui.UiLanguage
+
+private val settingsLogger = KotlinLogging.logger("Maddookie.settings")
+
+internal fun deviceAudioLanguage(): String? =
+    AudioLanguages.parse(Locale.getDefault().language)?.code
 
 const val DEFAULT_DISCORD_APPLICATION_ID = "1577972517589483551"
 val gpuAccelerationModes = setOf("auto", "off")
@@ -61,6 +73,7 @@ data class SubtitleAppearance(
 
 data class AppSettings(
     val audio: String = "sub",
+    val preferredAudioLanguage: String? = deviceAudioLanguage(),
     val serverPriority: List<ServerPreference> = emptyList(),
     val caveServerPriority: List<ServerPreference> = emptyList(),
     val subtitleLanguage: String = "en",
@@ -100,12 +113,15 @@ data class AppSettings(
     val appFont: String = "SansSerif",
     val appFontFile: String = "",
     val downloadDirectory: String? = null,
+    val preferredResolution: String = "auto",
     val playIntro: Boolean = true,
     val minimizeToTray: Boolean = true,
     val titleLanguage: String = "english",
     val discordPresenceEnabled: Boolean = true,
     val highRefreshRateUi: Boolean = false,
     val themeMode: String = "DEFAULT",
+    val visualEffectsEnabled: Boolean = true,
+    val appearanceEffect: AppearanceEffect = AppearanceEffect.AUTO,
     val smoothScrolling: Boolean = true,
     val scrollbarVisibility: String = "AUTOMATIC",
     val scrollAnimationDuration: String = "NORMAL",
@@ -134,8 +150,10 @@ data class AppSettings(
     val expFadeTransitions: Boolean = true,
     val expHardwareScrolling: Boolean = true,
     val expMpvBuffering: Boolean = true,
-    val expDiagnosticLogging: Boolean = false,
+    val diagnosticsEnabled: Boolean = false,
     val expServerSelectionAvailability: Boolean = false,
+    val expMenuAmbience: Boolean = false,
+    val uiLanguage: UiLanguage = UiLanguage.ENGLISH,
     val expSmartDownloads: Boolean = false,
     val expSmartDownloadsFast4K: Boolean = false,
     val expSmartDownloadsStartAfter: Int = 2,
@@ -160,6 +178,40 @@ data class AppSettings(
             verticalOffset = captionVerticalOffset,
             alignment = captionAlignment,
         )
+
+    /** Opt-in experimental features. Default-on compatibility toggles are exposed elsewhere. */
+    val experimentalFeaturesEnabled: Boolean
+        get() = expAsyncFetching ||
+            expPagination ||
+            expInfiniteHome ||
+            expServerSelectionAvailability ||
+            expMenuAmbience ||
+            uiLanguage != UiLanguage.ENGLISH ||
+            expSmartDownloads ||
+            (expSmartDownloads && expSmartDownloadsFast4K)
+
+    val experimentalFeatureNames: List<String>
+        get() = buildList {
+            if (expAsyncFetching) add("async-fetching")
+            if (expPagination) add("infinite-pagination")
+            if (expInfiniteHome) add("infinite-home")
+            if (expServerSelectionAvailability) add("server-selection")
+            if (expMenuAmbience) add("menu-ambience")
+            if (uiLanguage != UiLanguage.ENGLISH) add("interface-language")
+            if (expSmartDownloads) add("smart-downloads")
+            if (expSmartDownloads && expSmartDownloadsFast4K) add("smart-downloads-fast-4k")
+        }
+
+    /**
+     * Diagnostics are forced on while an opt-in experimental feature is active. The saved
+     * preference is never overwritten, so disabling the last experiment restores it exactly.
+     */
+    val effectiveDiagnosticsEnabled: Boolean
+        get() = diagnosticsEnabled || experimentalFeaturesEnabled
+
+    /** The diagnostics toggle is locked while an opt-in experimental feature is active. */
+    val diagnosticsLocked: Boolean
+        get() = experimentalFeaturesEnabled
 }
 
 class AppSettingsStore(private val file: File = settingsFile()) {
@@ -168,7 +220,9 @@ class AppSettingsStore(private val file: File = settingsFile()) {
     val settings = mutableSettings.asStateFlow()
 
     fun update(transform: (AppSettings) -> AppSettings) = synchronized(lock) {
-        val updated = transform(mutableSettings.value).validated()
+        val current = mutableSettings.value
+        val updated = transform(current).validated()
+        if (updated == current) return@synchronized
         writeSettings(updated)
         mutableSettings.value = updated
     }
@@ -176,14 +230,36 @@ class AppSettingsStore(private val file: File = settingsFile()) {
     private fun readSettings(): AppSettings {
         if (!file.isFile) return AppSettings()
         val properties = Properties()
-        file.inputStream().use(properties::load)
+        try {
+            file.inputStream().use(properties::load)
+        } catch (failure: Exception) {
+            settingsLogger.warn(failure) {
+                "Could not read settings; keeping the file for recovery and using defaults."
+            }
+            return AppSettings()
+        }
         return AppSettings(
             audio = properties.getProperty("audio", "sub"),
+            preferredAudioLanguage = properties.getProperty("preferredAudioLanguage")
+                ?.let { AudioLanguages.parse(it)?.code }
+                ?: deviceAudioLanguage(),
             serverPriority = (1..(properties.getProperty("serverPriorityCount")?.toIntOrNull()?.coerceIn(0, 10000) ?: 3)).map { index ->
-                ServerPreference(properties.getProperty("serverPriority${index}Provider", ""), properties.getProperty("serverPriority${index}Server", ""), properties.getProperty("serverPriority${index}Enabled", "true").toBooleanStrictOrNull() ?: true)
+                ServerPreference(
+                    provider = properties.getProperty("serverPriority${index}Provider", ""),
+                    server = properties.getProperty("serverPriority${index}Server", ""),
+                    enabled = properties.getProperty("serverPriority${index}Enabled", "true").toBooleanStrictOrNull() ?: true,
+                    audioKinds = parseServerAudioKinds(properties.getProperty("serverPriority${index}Audio")),
+                    languages = parseServerLanguages(properties.getProperty("serverPriority${index}Languages")),
+                )
             }.filter { it.provider.isNotBlank() && it.server.isNotBlank() },
             caveServerPriority = (1..(properties.getProperty("caveServerPriorityCount")?.toIntOrNull()?.coerceIn(0, 10000) ?: 0)).map { index ->
-                ServerPreference(properties.getProperty("caveServerPriority${index}Provider", ""), properties.getProperty("caveServerPriority${index}Server", ""), properties.getProperty("caveServerPriority${index}Enabled", "true").toBooleanStrictOrNull() ?: true)
+                ServerPreference(
+                    provider = properties.getProperty("caveServerPriority${index}Provider", ""),
+                    server = properties.getProperty("caveServerPriority${index}Server", ""),
+                    enabled = properties.getProperty("caveServerPriority${index}Enabled", "true").toBooleanStrictOrNull() ?: true,
+                    audioKinds = parseServerAudioKinds(properties.getProperty("caveServerPriority${index}Audio")),
+                    languages = parseServerLanguages(properties.getProperty("caveServerPriority${index}Languages")),
+                )
             }.filter { it.provider.isNotBlank() && it.server.isNotBlank() },
             subtitleLanguage = properties.getProperty("subtitleLanguage", "en"),
             subtitlesByDefault = properties.getProperty("subtitlesByDefault", "true").toBooleanStrictOrNull() ?: true,
@@ -222,12 +298,15 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             appFont = properties.getProperty("appFont", "SansSerif"),
             appFontFile = resolvePortableFontPath(properties.getProperty("appFontFile", ""), System.getProperty("os.name"), portableUserDataDirectory()),
             downloadDirectory = properties.getProperty("downloadDirectory")?.takeIf(String::isNotBlank),
+            preferredResolution = properties.getProperty("preferredResolution", "auto").takeIf { it in resolutionChoices } ?: "auto",
             playIntro = properties.getProperty("playIntro", "true").toBooleanStrictOrNull() ?: true,
             minimizeToTray = properties.getProperty("minimizeToTray", "true").toBooleanStrictOrNull() ?: true,
             titleLanguage = properties.getProperty("titleLanguage") ?: if (properties.getProperty("preferEnglishTitles", "true").toBooleanStrictOrNull() ?: true) "english" else "romaji",
             discordPresenceEnabled = properties.getProperty("discordPresenceEnabled", "true").toBooleanStrictOrNull() ?: true,
             highRefreshRateUi = properties.getProperty("highRefreshRateUi", "false").toBooleanStrictOrNull() ?: false,
             themeMode = properties.getProperty("themeMode", "DEFAULT"),
+            visualEffectsEnabled = properties.getProperty("visualEffectsEnabled", "true").toBooleanStrictOrNull() ?: true,
+            appearanceEffect = AppearanceEffect.parse(properties.getProperty("appearanceEffect")),
             smoothScrolling = properties.getProperty("smoothScrolling", "true").toBooleanStrictOrNull() ?: true,
             scrollbarVisibility = properties.getProperty("scrollbarVisibility", "AUTOMATIC"),
             scrollAnimationDuration = properties.getProperty("scrollAnimationDuration", "NORMAL"),
@@ -235,7 +314,7 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             glassBlurIntensity = properties.getProperty("glassBlurIntensity", "1.0").toFloatOrNull() ?: 1f,
             glassTransparency = properties.getProperty("glassTransparency", "0.5").toFloatOrNull() ?: 0.5f,
             glassHighlightIntensity = properties.getProperty("glassHighlightIntensity", "1.0").toFloatOrNull() ?: 1f,
-            discordApplicationId = properties.getProperty("discordApplicationId", DEFAULT_DISCORD_APPLICATION_ID).let { if (it == "1567301811604553728") DEFAULT_DISCORD_APPLICATION_ID else it },
+            discordApplicationId = properties.getProperty("discordApplicationId", DEFAULT_DISCORD_APPLICATION_ID),
             homeSectionOrder = HomeSection.parseOrder(properties.getProperty("homeSectionOrder")),
             hiddenHomeSections = HomeSection.parseHidden(properties.getProperty("hiddenHomeSections")),
             captionTextColor = properties.getProperty("captionTextColor", "#FFFFFF"),
@@ -256,11 +335,16 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             expFadeTransitions = properties.getProperty("expFadeTransitions", "true").toBooleanStrictOrNull() ?: true,
             expHardwareScrolling = properties.getProperty("expHardwareScrolling", "true").toBooleanStrictOrNull() ?: true,
             expMpvBuffering = properties.getProperty("expMpvBuffering", "true").toBooleanStrictOrNull() ?: true,
-            expDiagnosticLogging = properties.getProperty("expDiagnosticLogging", "false").toBooleanStrictOrNull() ?: false,
+            diagnosticsEnabled = properties.getProperty("diagnosticsEnabled")
+                ?.toBooleanStrictOrNull()
+                ?: properties.getProperty("expDiagnosticLogging", "false").toBooleanStrictOrNull()
+                ?: false,
             caveMusic = properties.getProperty("caveMusic", "true").toBooleanStrictOrNull() ?: true,
             caveIncognito = properties.getProperty("caveIncognito", "false").toBooleanStrictOrNull() ?: false,
             strictFilter = properties.getProperty("strictFilter", "false").toBooleanStrictOrNull() ?: false,
             expServerSelectionAvailability = properties.getProperty("expServerSelectionAvailability", "false").toBooleanStrictOrNull() ?: false,
+            expMenuAmbience = properties.getProperty("expMenuAmbience", "false").toBooleanStrictOrNull() ?: false,
+            uiLanguage = UiLanguage.parse(properties.getProperty("uiLanguage")),
             expSmartDownloads = properties.getProperty("expSmartDownloads", "false").toBooleanStrictOrNull() ?: false,
             expSmartDownloadsFast4K = properties.getProperty("expSmartDownloadsFast4K", "false").toBooleanStrictOrNull() ?: false,
             expSmartDownloadsStartAfter = properties.getProperty("expSmartDownloadsStartAfter", "2")
@@ -276,17 +360,22 @@ class AppSettingsStore(private val file: File = settingsFile()) {
         file.parentFile?.mkdirs()
         val properties = Properties().apply {
             setProperty("audio", settings.audio)
+            setProperty("preferredAudioLanguage", settings.preferredAudioLanguage.orEmpty())
             setProperty("serverPriorityCount", settings.serverPriority.size.toString())
             settings.serverPriority.forEachIndexed { index, preference ->
                 setProperty("serverPriority${index + 1}Provider", preference.provider)
                 setProperty("serverPriority${index + 1}Server", preference.server)
                 setProperty("serverPriority${index + 1}Enabled", preference.enabled.toString())
+                setProperty("serverPriority${index + 1}Audio", preference.audioKinds.sorted().joinToString("|"))
+                setProperty("serverPriority${index + 1}Languages", preference.languages.sorted().joinToString("|"))
             }
             setProperty("caveServerPriorityCount", settings.caveServerPriority.size.toString())
             settings.caveServerPriority.forEachIndexed { index, preference ->
                 setProperty("caveServerPriority${index + 1}Provider", preference.provider)
                 setProperty("caveServerPriority${index + 1}Server", preference.server)
                 setProperty("caveServerPriority${index + 1}Enabled", preference.enabled.toString())
+                setProperty("caveServerPriority${index + 1}Audio", preference.audioKinds.sorted().joinToString("|"))
+                setProperty("caveServerPriority${index + 1}Languages", preference.languages.sorted().joinToString("|"))
             }
             setProperty("subtitleLanguage", settings.subtitleLanguage)
             setProperty("subtitlesByDefault", settings.subtitlesByDefault.toString())
@@ -323,12 +412,15 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             setProperty("appFont", settings.appFont)
             setProperty("appFontFile", settings.appFontFile)
             settings.downloadDirectory?.let { setProperty("downloadDirectory", it) }
+            setProperty("preferredResolution", settings.preferredResolution)
             setProperty("playIntro", settings.playIntro.toString())
             setProperty("minimizeToTray", settings.minimizeToTray.toString())
             setProperty("titleLanguage", settings.titleLanguage)
             setProperty("discordPresenceEnabled", settings.discordPresenceEnabled.toString())
             setProperty("highRefreshRateUi", settings.highRefreshRateUi.toString())
             setProperty("themeMode", settings.themeMode)
+            setProperty("visualEffectsEnabled", settings.visualEffectsEnabled.toString())
+            setProperty("appearanceEffect", settings.appearanceEffect.name)
             setProperty("smoothScrolling", settings.smoothScrolling.toString())
             setProperty("scrollbarVisibility", settings.scrollbarVisibility)
             setProperty("scrollAnimationDuration", settings.scrollAnimationDuration)
@@ -357,11 +449,13 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             setProperty("expFadeTransitions", settings.expFadeTransitions.toString())
             setProperty("expHardwareScrolling", settings.expHardwareScrolling.toString())
             setProperty("expMpvBuffering", settings.expMpvBuffering.toString())
-            setProperty("expDiagnosticLogging", settings.expDiagnosticLogging.toString())
+            setProperty("diagnosticsEnabled", settings.diagnosticsEnabled.toString())
             setProperty("caveMusic", settings.caveMusic.toString())
             setProperty("caveIncognito", settings.caveIncognito.toString())
             setProperty("strictFilter", settings.strictFilter.toString())
             setProperty("expServerSelectionAvailability", settings.expServerSelectionAvailability.toString())
+            setProperty("expMenuAmbience", settings.expMenuAmbience.toString())
+            setProperty("uiLanguage", settings.uiLanguage.name)
             setProperty("expSmartDownloads", settings.expSmartDownloads.toString())
             setProperty("expSmartDownloadsFast4K", settings.expSmartDownloadsFast4K.toString())
             setProperty("expSmartDownloadsStartAfter", settings.expSmartDownloadsStartAfter.toString())
@@ -369,17 +463,41 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             setProperty("autoDetectDirectories", settings.autoDetectDirectories.joinToString("\n"))
             setProperty("autoDetectSettleSeconds", settings.autoDetectSettleSeconds.toString())
         }
-        file.outputStream().use { properties.store(it, null) }
+        val target = file.absoluteFile
+        val parent = target.parentFile ?: throw IllegalStateException("Settings file has no parent: $target")
+        Files.createDirectories(parent.toPath())
+        val temporary = File(parent, "${target.name}.${UUID.randomUUID()}.tmp")
+        try {
+            temporary.outputStream().use { properties.store(it, null) }
+            try {
+                Files.move(
+                    temporary.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (failure: Exception) {
+            settingsLogger.warn(failure) { "Could not persist app settings." }
+            throw failure
+        } finally {
+            Files.deleteIfExists(temporary.toPath())
+        }
     }
 
     private fun AppSettings.validated(): AppSettings = copy(
         audio = if (audio == "dub") "dub" else "sub",
+        preferredAudioLanguage = preferredAudioLanguage?.let { AudioLanguages.parse(it)?.code }
+            ?: deviceAudioLanguage(),
         subtitleLanguage = subtitleLanguage.takeIf { it in supportedSubtitleLanguages } ?: "en",
         playbackBufferSize = playbackBufferSize.takeIf { it in bufferSizes } ?: "auto",
         gpuAcceleration = gpuAcceleration.takeIf { it in gpuAccelerationModes } ?: "auto",
         contentScale = contentScale.takeIf { it in contentScales } ?: "fit",
         screenshotResolution = screenshotResolution.takeIf { it in screenshotResolutions } ?: "native",
-        skipButtonSeconds = skipButtonSeconds.coerceIn(10, 300),
+        skipButtonSeconds = skipButtonSeconds.coerceIn(10, 180),
+        aniListSubmitPercent = aniListSubmitPercent.coerceIn(10, 100),
         volume = volume.coerceIn(0, 100),
         subtitleScale = subtitleScale.takeIf(Float::isFinite)?.coerceIn(0.5f, 2f) ?: 1f,
         captionFont = captionFont.trim().take(128).ifBlank { "sans-serif" }
@@ -403,6 +521,7 @@ class AppSettingsStore(private val file: File = settingsFile()) {
         captionFontFile = captionFontFile.take(2048),
         appFontFile = appFontFile.take(2048),
         downloadDirectory = downloadDirectory?.let { runCatching { Path.of(it).toAbsolutePath().normalize().toString() }.getOrNull() },
+        preferredResolution = preferredResolution.takeIf { it in resolutionChoices } ?: "auto",
         discordApplicationId = discordApplicationId.filter(Char::isDigit).take(20),
         homeSectionOrder = HomeSection.normalizeOrder(homeSectionOrder),
         hiddenHomeSections = hiddenHomeSections.intersect(HomeSection.entries.toSet()),
@@ -416,7 +535,9 @@ class AppSettingsStore(private val file: File = settingsFile()) {
         captionAlignment = captionAlignment.takeIf { it in captionAlignments } ?: "center",
         captionPreset = captionPreset.takeIf { it in captionPresets } ?: "custom",
         keyBindings = keyBindings.withPlayerDefaults(),
+        trackingProvider = trackingProvider.takeIf { it in setOf("AUTO", "ANI_LIST", "MY_ANIME_LIST") } ?: "AUTO",
         expSmartDownloadsStartAfter = expSmartDownloadsStartAfter.coerceIn(0, 3),
+        expSmartDownloadsFast4K = expSmartDownloadsFast4K && expSmartDownloads,
         autoDetectDirectories = autoDetectDirectories
             .map { it.trim() }
             .filter(String::isNotBlank)
@@ -429,6 +550,7 @@ class AppSettingsStore(private val file: File = settingsFile()) {
         val bufferSizes = listOf("auto", "small", "medium", "large")
         val contentScales = listOf("fit", "crop", "fill")
         val screenshotResolutions = listOf("native", "4k", "8k")
+        val resolutionChoices = setOf("auto", "1080p", "720p", "480p", "360p")
         val supportedSubtitleLanguages = listOf("en", "ja", "es", "pt", "fr", "de", "it", "ru", "ar", "zh", "none")
         val fontFamilies = listOf("SansSerif", "Serif", "Monospaced", "Cursive")
         val themeModes = setOf("DEFAULT", "FROSTED_GLASS", "LIQUID_GLASS")
@@ -452,4 +574,11 @@ class AppSettingsStore(private val file: File = settingsFile()) {
         }
     }
 }
+
+private fun parseServerAudioKinds(value: String?): Set<String> =
+    value.orEmpty().split('|').map { it.trim().lowercase() }
+        .filter { it == "sub" || it == "dub" }.toSet()
+
+private fun parseServerLanguages(value: String?): Set<String> =
+    value.orEmpty().split('|').map(String::trim).filter(String::isNotBlank).toSet()
 

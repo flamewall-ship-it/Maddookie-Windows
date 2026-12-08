@@ -2,12 +2,17 @@ package me.flamewall.maddookie.app.data
 
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ImportedProviderStatusTest {
+	@BeforeTest
+	fun enableProviders() {
+	}
+
 	@Test
 	fun invalidImportedModuleReportsInitializationFailure() = runBlocking {
 		val root = Files.createTempDirectory("imported-provider-status")

@@ -9,6 +9,7 @@ class ProviderServerParserTest {
     private fun server(
         language: Any? = null,
         dub: Boolean = true,
+        audioKind: String? = null,
         streams: List<Any?> = listOf(
             mapOf("url" to "https://cdn.example/a.m3u8", "format" to "hls", "quality" to "1080p"),
         ),
@@ -17,6 +18,7 @@ class ProviderServerParserTest {
         put("dub", dub)
         put("headers", listOf(listOf("Referer", "https://provider.example/")))
         language?.let { put("language", it) }
+        audioKind?.let { put("audio-kind", it) }
         put("streams", streams)
     }
 
@@ -28,6 +30,29 @@ class ProviderServerParserTest {
         assertEquals("es-419", sources.single().language)
         assertEquals(AudioLanguage("es", "419"), sources.single().audioLanguage)
         assertEquals("Dub", sources.single().audio)
+    }
+
+    @Test
+    fun dubIsNotEnglishAndAudioKindCanOverrideTheDubFlag() {
+        val tamil = ProviderServerParser.parse(server(language = "ta", dub = true), "Provider", requestedDub = false)
+        assertEquals(AudioLanguage("ta", null), tamil.single().audioLanguage)
+        assertEquals("Dub", tamil.single().audio)
+
+        val original = ProviderServerParser.parse(
+            server(language = "ja", dub = true, audioKind = "original"),
+            "Provider",
+            requestedDub = true,
+        )
+        assertEquals("Sub", original.single().audio)
+        assertEquals("original", original.single().audioKind)
+        assertEquals(AudioLanguage("ja", null), original.single().audioLanguage)
+    }
+
+    @Test
+    fun unknownOrMissingLanguageStaysUnspecified() {
+        val missing = ProviderServerParser.parse(server(language = null), "Provider", requestedDub = true)
+        assertEquals("", missing.single().language)
+        assertEquals(AudioLanguage(label = "Dubbed"), missing.single().audioLanguage)
     }
 
     @Test
@@ -59,16 +84,32 @@ class ProviderServerParserTest {
         val dub = ProviderServerParser.parse(server(language = null, dub = true), "Provider", requestedDub = true)
         val sub = ProviderServerParser.parse(server(language = null, dub = false), "Provider", requestedDub = false)
 
-        assertEquals(AudioLanguage(), dub.single().audioLanguage)
-        assertEquals("Unknown", dub.single().resolvedLanguage)
-        assertEquals(AudioLanguage("ja"), sub.single().audioLanguage)
-        assertEquals("Japanese", sub.single().resolvedLanguage)
+        assertEquals(AudioLanguage(label = "Dubbed"), dub.single().audioLanguage)
+        assertEquals("Dubbed", dub.single().resolvedLanguage)
+        assertEquals(AudioLanguage(label = "Original"), sub.single().audioLanguage)
+        assertEquals("Original", sub.single().resolvedLanguage)
     }
 
     @Test
     fun theServerDubFlagWinsOverTheRequestedMode() {
         val sources = ProviderServerParser.parse(server(dub = false), "Provider", requestedDub = true)
         assertEquals("Sub", sources.single().audio)
+    }
+
+    @Test
+    fun titlePagesAreNotEmittedAsStreams() {
+        val sources = ProviderServerParser.parse(
+            server(
+                streams = listOf(
+                    mapOf("url" to "https://gotaku.to/title/f6i767", "quality" to "1080p"),
+                    mapOf("url" to "https://cdn.example/real/master.m3u8"),
+                ),
+            ),
+            "Gotaku",
+            requestedDub = false,
+        )
+        assertEquals(1, sources.size)
+        assertEquals("https://cdn.example/real/master.m3u8", sources.single().url)
     }
 
     @Test

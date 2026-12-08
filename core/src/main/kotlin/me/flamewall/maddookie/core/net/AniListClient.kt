@@ -38,7 +38,7 @@ import kotlin.random.Random
 private val logger = KotlinLogging.logger {}
 
 private const val ENDPOINT = "https://graphql.anilist.co"
-private const val USER_AGENT = "Maddookie/1.0"
+private const val USER_AGENT = "Maddookie/1.0 (+https://github.com/sMaddookie)"
 
  
 private const val NEWEST_AIRED_BUFFER_SECONDS = 15 * 60L
@@ -54,6 +54,7 @@ private const val CARD_FIELDS = """
   coverImage { extraLarge large color }
   bannerImage
   nextAiringEpisode { episode airingAt }
+  studios(isMain: true) { nodes { name } }
 """
 
  
@@ -282,7 +283,6 @@ class AniListClient(
                 title { native }
                 startDate { year month day }
                 endDate { year month day }
-                studios(isMain: true) { nodes { name } }
                 trailer { site id }
                 tags { name rank isMediaSpoiler }
                 relations { edges { relationType(version: 2) node { type $CARD_FIELDS } } }
@@ -505,6 +505,46 @@ class AniListClient(
             ?.firstOrNull { it.allowed(showAdult) }
     }
 
+    /** Fetch a bounded, non-adult country selection without the response cache. */
+    suspend fun eventCountryCards(country: String, limit: Int): List<AnimeCard> {
+        require(country.matches(Regex("[A-Z]{2}")) && limit in 1..MAX_LOOKUP_BATCH)
+        val query = """
+            query (${'$'}country: CountryCode, ${'$'}limit: Int) {
+              Page(page: 1, perPage: ${'$'}limit) {
+                media(type: ANIME, countryOfOrigin: ${'$'}country, isAdult: false, sort: POPULARITY_DESC) { $CARD_FIELDS }
+              }
+            }
+        """.trimIndent()
+        val data = execute(query, buildJsonObject { put("country", country); put("limit", limit) })
+        return eventCards(data).take(limit)
+    }
+
+    /** Event lookups deliberately bypass cached and adult results. */
+    suspend fun eventCardsByIds(ids: List<Long>): List<AnimeCard> {
+        require(ids.size <= MAX_LOOKUP_BATCH && ids.all { it in 1..Int.MAX_VALUE.toLong() })
+        if (ids.isEmpty()) return emptyList()
+        val query = """
+            query (${'$'}ids: [Int]) {
+              Page(page: 1, perPage: $MAX_LOOKUP_BATCH) {
+                media(id_in: ${'$'}ids, type: ANIME, isAdult: false) { $CARD_FIELDS }
+              }
+            }
+        """.trimIndent()
+        return eventCards(execute(query, buildJsonObject { put("ids", JsonArray(ids.map { JsonPrimitive(it) })) }))
+    }
+
+    private fun eventCards(data: JsonObject): List<AnimeCard> {
+        val media = (data["Page"] as? JsonObject)?.get("media").asArray()
+            ?: throw AniListException("Missing event results")
+        return media.mapNotNull { item ->
+            val card = item as? JsonObject ?: return@mapNotNull null
+            val adult = (card["isAdult"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+            val genres = card["genres"] as? JsonArray
+            if (adult != false || genres == null || genres.any { it !is JsonPrimitive || !it.isString }) return@mapNotNull null
+            parseCard(card, titleLanguage)
+        }
+    }
+
     /** Up to [MAX_LOOKUP_BATCH] titles by AniList id, in no particular order. Unknown ids are simply absent. */
     suspend fun cardsByIds(ids: List<Long>): List<AnimeCard> = lookupCards("id_in", ids)
 
@@ -540,7 +580,8 @@ class AniListClient(
         maxAgeSeconds: Long = 0,
     ): JsonObject {
         val key = cacheKey(query, variables)
-        val cached = cache?.get(key)
+        // Cache files and eviction must never run on the caller's (usually UI) dispatcher.
+        val cached = withContext(Dispatchers.IO) { cache?.get(key) }
         if (cached != null && maxAgeSeconds > 0 && clock() - cached.savedAtMillis <= maxAgeSeconds * 1_000L) {
             return cached.data
         }
@@ -549,14 +590,19 @@ class AniListClient(
             fetch(query, variables)
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
-            if (cached != null) {
+            // Stale data is a network/API fallback, not a blanket catch for programming errors.
+            if (cached != null && (failure is java.io.IOException || failure is AniListException)) {
                 logger.warn { "anilist request failed; serving stale cache: ${failure.message}" }
                 return cached.data
             }
             throw failure
         }
 
-        cache?.put(key, data)
+        // maxAge 0 means "never serve this fresh"; storing it would only create dead keys that
+        // evict useful home/search/detail entries.
+        if (maxAgeSeconds > 0) {
+            withContext(Dispatchers.IO) { cache?.put(key, data) }
+        }
         return data
     }
 
@@ -657,6 +703,11 @@ internal fun parseCard(json: JsonObject, titleLanguage: String = "english"): Ani
             title?.string("native")?.let(::add)
             json["synonyms"].asArray()?.forEach { (it as? JsonPrimitive)?.contentOrNull?.let(::add) }
         }.distinct(),
+        studios = (json["studios"] as? JsonObject)
+            ?.get("nodes")
+            .asArray()
+            ?.mapNotNull { (it as? JsonObject)?.string("name") }
+            .orEmpty(),
     )
 }
 

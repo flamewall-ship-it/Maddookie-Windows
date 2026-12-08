@@ -40,10 +40,12 @@ import me.flamewall.maddookie.app.ui.ProvideHighRefresh
 import me.flamewall.maddookie.app.ui.FrameProbe
 import me.flamewall.maddookie.app.data.AppSettingsStore
 import me.flamewall.maddookie.app.data.AppSettings
+import me.flamewall.maddookie.app.data.TrackingAccount
 import me.flamewall.maddookie.app.data.DiagnosticLogging
 import me.flamewall.maddookie.app.data.DependencyManager
 import me.flamewall.maddookie.app.data.DirectMediaDownloader
 import me.flamewall.maddookie.app.data.PortableUserDataMigration
+import me.flamewall.maddookie.app.data.currentAppVersion
 import me.flamewall.maddookie.app.data.SavedWindow
 import me.flamewall.maddookie.app.data.SingleInstance
 import me.flamewall.maddookie.app.data.WindowStateStore
@@ -72,7 +74,8 @@ internal fun forwardedJvmProperties(properties: Properties): List<String> =
     properties.stringPropertyNames()
         .filter {
             it.startsWith("compose.") || it.startsWith("jpackage.") ||
-                it == "file.encoding" || it == "skiko.library.path" || it == "Maddookie.mpv.library"
+                it == "file.encoding" || it == "skiko.library.path" || it == "Maddookie.mpv.library" ||
+                it == "maddookie.ui.forceEnglish"
         }
         .map { "-D$it=${properties.getProperty(it)}" }
 
@@ -94,6 +97,10 @@ fun main() {
     }
     val roaming = System.getenv("APPDATA")?.takeIf(String::isNotBlank)?.let(::File)
     val local = System.getenv("LOCALAPPDATA")?.takeIf(String::isNotBlank)?.let(::File)
+    // Install this before opening stores or migrating data so an early failure is logged and
+    // reported instead of dying silently.
+    installFatalExceptionHandler()
+    runCatching { DiagnosticsPaths.ensure() }
     try {
         PortableUserDataMigration.migrate()
         if (roaming != null && local != null) {
@@ -111,7 +118,8 @@ fun main() {
         return
     }
     val settingsStore = AppSettingsStore()
-    DiagnosticLogging.enabled = settingsStore.settings.value.expDiagnosticLogging
+    DiagnosticLogging.syncWith(settingsStore.settings.value)
+    DiagnosticLogging.logSessionContext(settingsStore.settings.value, currentAppVersion())
     runCatching { DiagnosticsPaths.ensure() }
     try {
         DirectMediaDownloader.ensureDownloadDirectory()
@@ -126,14 +134,19 @@ fun main() {
         )
         return
     }
-    installFatalExceptionHandler()
-    migrateLegacyDependencyDirectory(
-        legacyDependencyDirectory(
-            System.getenv("APPDATA")?.takeIf(String::isNotBlank)?.let(::File),
-            File(System.getProperty("user.home")),
-        ),
-        dependencyDirectory(),
-    )
+    // Moving legacy binaries is best-effort: a locked DLL or a cross-volume copy must not make
+    // every future launch fail before the window exists.
+    runCatching {
+        migrateLegacyDependencyDirectory(
+            legacyDependencyDirectory(
+                System.getenv("APPDATA")?.takeIf(String::isNotBlank)?.let(::File),
+                File(System.getProperty("user.home")),
+            ),
+            dependencyDirectory(),
+        )
+    }.onFailure { failure ->
+        logger.warn(failure) { "Legacy dependency migration skipped; continuing with the new runtime directory." }
+    }
     // The managed copy is only a default: an explicit -DMaddookie.mpv.library always wins.
     if (System.getProperty("Maddookie.mpv.library").isNullOrBlank()) {
         File(dependencyDirectory(), "mpv/libmpv-2.dll").takeIf(File::isFile)?.let {
@@ -146,8 +159,8 @@ fun main() {
     val setupScope = rememberCoroutineScope()
     val dependencyManager = remember { DependencyManager(setupScope, dependencyDirectory()) }
     val appSettings by settingsStore.settings.collectAsState()
-    LaunchedEffect(appSettings.expDiagnosticLogging) {
-        DiagnosticLogging.enabled = appSettings.expDiagnosticLogging
+    LaunchedEffect(appSettings.effectiveDiagnosticsEnabled) {
+        DiagnosticLogging.syncWith(appSettings)
     }
 
     val windowStateStore = remember { WindowStateStore() }
@@ -361,6 +374,21 @@ private fun installFatalExceptionHandler() {
             logger.error(throwable) { "FATAL uncaught exception on ${thread.name}" }
             if (throwable is OutOfMemoryError) ActionBreadcrumbs.dump()
             previous?.uncaughtException(thread, throwable) ?: throwable.printStackTrace()
+            // A GUI build has no console; without this dialog the app can vanish silently.
+            if (throwable !is OutOfMemoryError) {
+                EventQueue.invokeLater {
+                    runCatching {
+                        javax.swing.JOptionPane.showMessageDialog(
+                            null,
+                            "Maddookie hit an unexpected error and may be unstable.\n\n" +
+                                "${throwable.message ?: throwable::class.java.simpleName}\n\n" +
+                                "Logs: ${DiagnosticsPaths.logs}",
+                            "Maddookie error",
+                            javax.swing.JOptionPane.ERROR_MESSAGE,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -377,6 +405,7 @@ private fun relaunchWithSetupJre(beforeRelaunch: () -> Unit): Boolean {
     val command = buildList {
         add(java.absolutePath)
         add("-DMaddookie.usingSetupJre=true")
+        add("-DMaddookie.install.dir=${File(launcher).parentFile.absolutePath}")
         addAll(forwarded)
         add("-Djava.library.path=${appDir.absolutePath}")
         add("-cp")

@@ -56,6 +56,9 @@ dependencies {
     implementation("org.jetbrains.compose.foundation:foundation-desktop:1.9.3")
     implementation("org.jetbrains.compose.ui:ui-desktop:1.9.3")
     implementation("io.github.kashif-mehmood-km:backdrop:0.0.1-alpha02")
+    implementation("io.coil-kt.coil3:coil-compose:3.3.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
+    implementation("io.coil-kt.coil3:coil-svg:3.3.0")
     implementation("io.github.oshai:kotlin-logging-jvm:5.1.4")
     implementation("ch.qos.logback:logback-classic:1.4.14")
     implementation(kotlin("stdlib"))
@@ -75,7 +78,7 @@ dependencies {
 }
 
 // Overridable from CI: -PappVersion=1.2.3-HOTFIX -Pportable=true
-val defaultVersion = "1.0.0-RELEASE"
+val defaultVersion = "1.0.6-RELEASE"
 val appVersion = providers.gradleProperty("appVersion").orNull ?: defaultVersion
 // App version may carry a release suffix (e.g. 1.1.1-HOTFIX), but jpackage/MSI
 // only accept a plain numeric MAJOR.MINOR.PATCH.
