@@ -21,6 +21,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -41,12 +42,18 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.awt.Desktop
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import me.flamewall.maddookie.app.data.AniListRepository
 import me.flamewall.maddookie.app.data.AnimeVideoProviders
+import me.flamewall.maddookie.app.data.AnimeVideoSource
+import me.flamewall.maddookie.app.data.sourceHeight
 import me.flamewall.maddookie.app.data.AutoDetectService
 import me.flamewall.maddookie.app.data.asAutoDetectLibrary
 import me.flamewall.maddookie.app.data.mergeVideoSources
@@ -84,19 +91,28 @@ import me.flamewall.maddookie.app.data.AniListSync
 import me.flamewall.maddookie.app.data.TrackingAccount
 import me.flamewall.maddookie.app.data.trackingProviderFromSetting
 import me.flamewall.maddookie.app.data.currentAppVersion
+import me.flamewall.maddookie.app.data.MenuAmbience
 import me.flamewall.maddookie.app.data.MpvBootstrap
 import me.flamewall.maddookie.app.data.NoticeStoreInstance
+import me.flamewall.maddookie.app.data.extractAmbienceTrack
+import me.flamewall.maddookie.app.data.menuAmbienceTracks
 import me.flamewall.maddookie.app.data.ContinueStoreInstance
 import me.flamewall.maddookie.app.data.ReleaseNotifier
 import me.flamewall.maddookie.core.model.AnimeCard
 import me.flamewall.maddookie.core.model.AnimeDetail
 import me.flamewall.maddookie.core.diagnostics.ActionBreadcrumbs
+import me.flamewall.maddookie.core.diagnostics.DiagnosticsPaths
 import me.flamewall.maddookie.core.diagnostics.MemoryProfiler
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.flamewall.maddookie.app.ui.MaddookieColors
 import me.flamewall.maddookie.app.ui.RemoteImages
+import me.flamewall.maddookie.app.ui.LocalUiLanguage
+import me.flamewall.maddookie.app.ui.effectiveUiLanguage
 import me.flamewall.maddookie.app.ui.AppSidebar
 import me.flamewall.maddookie.app.ui.appEnter
+import me.flamewall.maddookie.app.ui.appearanceOverlay
+import me.flamewall.maddookie.app.ui.effectiveAppearanceEffect
+import me.flamewall.maddookie.app.ui.visualEffectsActive
 import me.flamewall.maddookie.app.ui.liquidGlass
 import me.flamewall.maddookie.app.ui.rememberAppScreenTransition
 import me.flamewall.maddookie.mpv.Mpv
@@ -127,7 +143,6 @@ internal fun downloadQueueProgress(jobs: List<me.flamewall.maddookie.app.data.Do
     if (fractions.any { it == null }) return Float.NaN
     return fractions.filterNotNull().average().toFloat().coerceIn(0f, 1f)
 }
-
 @Composable
 fun MaddookieApp(
     settingsStore: AppSettingsStore,
@@ -135,36 +150,65 @@ fun MaddookieApp(
     onPlayerPip: (Boolean) -> Unit = {},
     onExitApplication: () -> Unit = {},
 ) {
+    val settings by settingsStore.settings.collectAsState()
+    CompositionLocalProvider(LocalUiLanguage provides effectiveUiLanguage(settings.uiLanguage)) {
+        MaddookieAppContent(settingsStore, onPlayerFullscreen, onPlayerPip, onExitApplication)
+    }
+}
+
+@Composable
+private fun MaddookieAppContent(
+    settingsStore: AppSettingsStore,
+    onPlayerFullscreen: (Boolean) -> Unit,
+    onPlayerPip: (Boolean) -> Unit,
+    onExitApplication: () -> Unit,
+) {
     var isSillyMode by remember { mutableStateOf(false) }
     val normalVideoProviders = remember(settingsStore) {
-        AnimeVideoProviders(onSourcesDiscovered = { sources ->
-            val current = settingsStore.settings.value.serverPriority
-            if (me.flamewall.maddookie.app.data.mergeDiscoveredServers(current, sources) != current) {
-                settingsStore.update { settings ->
-                    val merged = me.flamewall.maddookie.app.data.mergeDiscoveredServers(settings.serverPriority, sources)
-                    merged.drop(settings.serverPriority.size).forEach { server ->
-                        me.flamewall.maddookie.app.data.ServerLog.info("Discovered provider=${server.provider} server=${server.server}")
+        AnimeVideoProviders(
+            providerPriority = { settingsStore.settings.value.serverPriority.map { it.provider }.distinct() },
+            maxSources = 4,
+            maxLookupMillis = 45_000L,
+            onSourcesDiscovered = { sources ->
+                val current = settingsStore.settings.value.serverPriority
+                if (me.flamewall.maddookie.app.data.mergeDiscoveredServers(current, sources) != current) {
+                    settingsStore.update { settings ->
+                        val merged = me.flamewall.maddookie.app.data.mergeDiscoveredServers(settings.serverPriority, sources)
+                        merged.drop(settings.serverPriority.size).forEach { server ->
+                            me.flamewall.maddookie.app.data.ServerLog.info("Discovered provider=${server.provider} server=${server.server}")
+                        }
+                        settings.copy(serverPriority = merged)
                     }
-                    settings.copy(serverPriority = merged)
                 }
-            }
-        })
+            },
+        )
     }
-    val caveProviderFiles = remember { me.flamewall.maddookie.app.data.WasmProviderFileStore.cave() }
-    val caveCatalog = remember { ProviderCatalog(caveProviderFiles) }
     val caveLibrary = remember { me.flamewall.maddookie.app.data.LocalLibraryStore.cave() }
+    // usually empty, cave-providers copy.
     val caveVideoProviders = remember(settingsStore) {
-        AnimeVideoProviders(manualOnly = true, files = caveProviderFiles, onSourcesDiscovered = { sources ->
-            val current = settingsStore.settings.value.caveServerPriority
-            if (me.flamewall.maddookie.app.data.mergeDiscoveredServers(current, sources) != current) {
-                settingsStore.update { settings ->
-                    settings.copy(caveServerPriority = me.flamewall.maddookie.app.data.mergeDiscoveredServers(settings.caveServerPriority, sources))
+        AnimeVideoProviders(
+            manualOnly = true,
+            files = me.flamewall.maddookie.app.data.WasmProviderFileStore(),
+            providerPriority = {
+                (settingsStore.settings.value.caveServerPriority + settingsStore.settings.value.serverPriority)
+                    .map { it.provider }
+                    .distinct()
+            },
+            maxSources = 4,
+            maxLookupMillis = 45_000L,
+            onSourcesDiscovered = { sources ->
+                val current = settingsStore.settings.value.caveServerPriority
+                if (me.flamewall.maddookie.app.data.mergeDiscoveredServers(current, sources) != current) {
+                    settingsStore.update { settings ->
+                        settings.copy(caveServerPriority = me.flamewall.maddookie.app.data.mergeDiscoveredServers(settings.caveServerPriority, sources))
+                    }
                 }
-            }
-        })
+            },
+        )
     }
     val animeVideoProviders = if (isSillyMode) caveVideoProviders else normalVideoProviders
     val continueStore = if (isSillyMode) me.flamewall.maddookie.app.data.CaveContinueStoreInstance else ContinueStoreInstance
+    val audioPreferences = me.flamewall.maddookie.app.data.SeriesAudioPreferenceStoreInstance
     val repository = remember {
         AniListRepository(
             titleLanguage = settingsStore.settings.value.titleLanguage,
@@ -204,12 +248,19 @@ fun MaddookieApp(
     val backStack = remember { mutableStateListOf<Screen>() }
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     val mergedAudioKeys = remember { mutableStateOf(emptySet<String>()) }
+    var playerResolveJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     LaunchedEffect(screen is Screen.Player) {
-        if (screen !is Screen.Player) mergedAudioKeys.value = emptySet()
+        if (screen !is Screen.Player) {
+            mergedAudioKeys.value = emptySet()
+            playerResolveJob?.cancel()
+            playerResolveJob = null
+        }
     }
     var homeLoaded by remember { mutableStateOf(false) }
     var playerFullscreen by remember { mutableStateOf(false) }
     var isPipMode by remember { mutableStateOf(false) }
+    val playerResolveGeneration = remember { java.util.concurrent.atomic.AtomicLong() }
+    var showProviderPrompt by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         AniListSync.restore()
@@ -223,16 +274,24 @@ fun MaddookieApp(
     LaunchedEffect(isSillyMode, settings.strictFilter) {
         repository.setContentFilter(disco = isSillyMode, strict = settings.strictFilter)
     }
-    LaunchedEffect(settings.expDiagnosticLogging) {
+    LaunchedEffect(settings.effectiveDiagnosticsEnabled, settings.experimentalFeaturesEnabled) {
+        me.flamewall.maddookie.app.data.DiagnosticLogging.syncWith(settings)
+        me.flamewall.maddookie.app.data.DiagnosticLogging.logSessionContext(settings, currentAppVersion())
         if (me.flamewall.maddookie.app.data.DiagnosticLogging.active) MemoryProfiler.start(this) else MemoryProfiler.stop()
     }
     DisposableEffect(Unit) {
         onDispose { MemoryProfiler.stop() }
     }
+    var mpvBootstrapDone by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        val path = MpvBootstrap.ensure { status -> NoticeStoreInstance.add(kind = "mpv", title = "mpv", body = status) }
-        if (path == null) {
-            NoticeStoreInstance.add(kind = "mpv", title = "mpv", body = "libmpv not found. Install mpv manually.")
+        try {
+            val path = MpvBootstrap.ensure { status -> NoticeStoreInstance.add(kind = "mpv", title = "mpv", body = status) }
+            if (path == null) {
+                NoticeStoreInstance.add(kind = "mpv", title = "mpv", body = "libmpv not found. Install mpv manually.")
+            }
+        } finally {
+            // Always release menu ambience's wait, even if the bootstrap throws or is cancelled.
+            mpvBootstrapDone = true
         }
     }
 
@@ -292,6 +351,9 @@ fun MaddookieApp(
     var pickError by remember { mutableStateOf<String?>(null) }
     val mpvLibrary = remember { runCatching { Mpv.defaultLibraryPath() }.getOrNull() }
     var showIntro by remember { mutableStateOf(settings.playIntro) }
+    val menuAmbience = remember {
+        MenuAmbience(tracks = menuAmbienceTracks, openTrack = { name -> extractAmbienceTrack(name) })
+    }
 
     LaunchedEffect(screen is Screen.Player) {
         playerFullscreen = screen is Screen.Player && settings.fullscreenOnPlayback
@@ -302,12 +364,17 @@ fun MaddookieApp(
 
     fun navigateTo(next: Screen) {
         if (next == screen) return
-        backStack.add(screen)
+        if (next is Screen.Player || next is Screen.Watch) menuAmbience.stopForVideo()
+        if (shouldPushBackStack(screen, next)) {
+            backStack.add(screen)
+        }
         screen = next
     }
 
     fun goBack() {
-        screen = backStack.removeLastOrNull() ?: Screen.Home
+        val next = popBackStackScreen(backStack) ?: Screen.Home
+        if (next is Screen.Player || next is Screen.Watch) menuAmbience.stopForVideo()
+        screen = next
     }
 
     fun pickRandom() {
@@ -348,11 +415,17 @@ fun MaddookieApp(
         )
     }
 
-    suspend fun resolvePlayerEpisode(target: Screen.Player, episode: Double, audio: String) {
+    suspend fun resolvePlayerEpisode(
+        target: Screen.Player,
+        episode: Double,
+        audio: String,
+        generation: Long,
+    ) {
         val modeAtStart = isSillyMode
         val anime = target.detail ?: return
         val current = screen as? Screen.Player ?: return
-        if (current.detail?.id != anime.id) return
+        if (current.detail?.id != anime.id || current.episode != episode) return
+        if (generation != playerResolveGeneration.get()) return
         val label = formatPlayerEpisode(episode)
         val localEpisodes = if (isSillyMode) caveDownloads.episodes.value else repository.localEpisodes.value
         val local = me.flamewall.maddookie.app.data.LocalPlayback.find(
@@ -363,6 +436,7 @@ fun MaddookieApp(
             audio = audio,
         )
         if (local != null) {
+            if (generation != playerResolveGeneration.get()) return
             val quality = if (local.isUpscaled()) "4K" else "Downloaded"
             logger.info { "local playback used episode=$episode audio=${local.audio}" }
             screen = current.copy(
@@ -373,6 +447,7 @@ fun MaddookieApp(
                 audioTrack = local.audio,
                 audioResolving = false,
                 audioError = null,
+                providerStatus = null,
                 episode = episode,
                 episodeTitle = local.episodeTitle ?: target.episodeTitles[episode],
                 episodes = me.flamewall.maddookie.app.data.LocalPlayback.seriesEpisodes(
@@ -388,6 +463,12 @@ fun MaddookieApp(
         }
         val startedAt = System.nanoTime()
         val onlineAudio = playbackAudio(audio, settings.audio)
+        val fallbackLanguage = settingsStore.settings.value.preferredAudioLanguage
+        val requestedLanguage = audioPreferences.get(anime.id) ?: fallbackLanguage
+        screen = current.copy(
+            providerStatus = "Connecting to fastest server (attempt 1 of 4)…",
+            audioError = null,
+        )
         val rows = animeVideoProviders.episodes(anime.id, anime.episodes, anime.malId)
         val resolved = animeVideoProviders.sources(
             anilistId = anime.id,
@@ -395,32 +476,107 @@ fun MaddookieApp(
             titles = listOfNotNull(anime.title, anime.titleRomaji, anime.titleNative) + anime.synonyms,
             episode = episode,
             dub = onlineAudio.equals("Dub", ignoreCase = true),
+            adult = isSillyMode || me.flamewall.maddookie.app.data.adultProviderLookup(anime.isAdult, anime.genres),
+            language = requestedLanguage,
+            fallbackLanguage = fallbackLanguage,
+            onProgress = { attempt, total ->
+                scope.launch {
+                    val now = screen as? Screen.Player ?: return@launch
+                    if (generation != playerResolveGeneration.get()) return@launch
+                    if (now.detail?.id != anime.id || now.episode != episode) return@launch
+                    if (now.url != null) return@launch
+                    screen = now.copy(
+                        providerStatus = "Connecting to fastest server (attempt $attempt of $total)…",
+                    )
+                }
+            },
+            onPlayable = { early ->
+                scope.launch {
+                    val now = screen as? Screen.Player ?: return@launch
+                    if (generation != playerResolveGeneration.get()) return@launch
+                    if (now.detail?.id != anime.id || now.episode != episode || now.url != null) return@launch
+                    if (requestedLanguage == null) {
+                        early.audioLanguage.code?.let { audioPreferences.remember(anime.id, it) }
+                    }
+                    screen = now.copy(
+                        url = early.url,
+                        headers = early.headers,
+                        alternatives = listOf(early),
+                        audioTrack = onlineAudio,
+                        audioResolving = false,
+                        audioError = null,
+                        providerStatus = null,
+                        playbackNotice = null,
+                    )
+                }
+            },
         )
         if (modeAtStart != isSillyMode || screen !is Screen.Player) return
+        if (generation != playerResolveGeneration.get()) return
+        val currentAfterResolve = screen as? Screen.Player ?: return
+        if (currentAfterResolve.episode != episode || currentAfterResolve.detail?.id != anime.id) return
         val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
         val enabled = me.flamewall.maddookie.app.data.prioritizeServers(resolved, if (isSillyMode) settingsStore.settings.value.caveServerPriority else settingsStore.settings.value.serverPriority)
-        val selected = enabled.firstOrNull()
+        val alreadyPlaying = currentAfterResolve.url
+        val preferredResolution = settingsStore.settings.value.preferredResolution
+        val selected = if (preferredResolution == "auto") {
+            enabled.firstOrNull { it.url == alreadyPlaying } ?: enabled.firstOrNull()
+        } else {
+            pickPlaybackSource(enabled, preferredResolution)
+                ?: enabled.firstOrNull { it.url == alreadyPlaying }
+                ?: enabled.firstOrNull()
+        }
         if (selected == null) {
             me.flamewall.maddookie.app.data.ServerLog.warn("No enabled playback server episode=$episode resolved=${resolved.size}")
             logger.warn { "stream resolution found no enabled servers; episode=$episode audio=$audio elapsedMs=$elapsedMs" }
-            screen = current.copy(audioError = if (resolved.isNotEmpty()) "All available servers are disabled in Settings > Servers." else "No streams are available for this episode.")
+            val message = when {
+                resolved.isNotEmpty() -> "All available servers are disabled in Settings > Servers."
+                !animeVideoProviders.hasProviders() ->
+                    if (isSillyMode) {
+                        "No providers installed. Leave the Cave and import a .wasm or .json extension from Providers."
+                    } else {
+                        "No providers installed. Import a .wasm or .json extension from Providers."
+                    }
+                else -> "No streams are available for this episode."
+            }
+            screen = currentAfterResolve.copy(audioError = message, providerStatus = null)
             return
         }
         val fallback = !target.url.isNullOrBlank() && resolved.none { it.url == target.url }
         me.flamewall.maddookie.app.data.ServerLog.info("Playback selected episode=$episode ${me.flamewall.maddookie.app.data.ServerLog.label(selected)}")
         logger.info {
             "stream resolved episode=$episode audio=$audio servers=${resolved.size} elapsedMs=$elapsedMs " +
-                "fallback=$fallback selected=${selected.provider}/${selected.server}"
+                "fallback=$fallback selected=${selected.provider}/${selected.server} " +
+                "headers=${selected.headers.keys.sorted().joinToString(",")}"
         }
         if (fallback) logger.warn { "fallback server used for episode=$episode selected=${selected.provider}/${selected.server}" }
         val now = screen as? Screen.Player ?: return
-        if (now.detail?.id != anime.id) return
+        if (now.detail?.id != anime.id || now.episode != episode) return
+        if (generation != playerResolveGeneration.get()) return
         val localNumbers = me.flamewall.maddookie.app.data.LocalPlayback.availableEpisodes(
             localEpisodes,
             anime.id,
             if (isSillyMode) null else anime.title,
         )
         val numbers = (rows.map { it.number } + localNumbers).distinct().sorted()
+        val requestedCode = requestedLanguage?.let {
+            me.flamewall.maddookie.app.data.AudioLanguages.parse(it)?.code
+        }
+        val selectedCode = selected.audioLanguage.code
+        val languageNotice = if (requestedCode != null && selectedCode != null && selectedCode != requestedCode) {
+            val wanted = me.flamewall.maddookie.app.data.AudioLanguages.displayName(
+                me.flamewall.maddookie.app.data.AudioLanguage(code = requestedCode),
+            )
+            "$wanted audio isn't available for this episode; using ${selected.resolvedLanguage}."
+        } else {
+            null
+        }
+        if (languageNotice != null) {
+            me.flamewall.maddookie.app.data.ServerLog.warn(
+                "Requested audio=$requestedCode unavailable episode=$episode; using ${selected.language.ifBlank { "unspecified" }}",
+            )
+        }
+        if (requestedCode == null) selectedCode?.let { audioPreferences.remember(anime.id, it) }
         screen = now.copy(
             title = "${anime.title} · Episode $label · ${selected.provider} ${selected.quality ?: selected.format.uppercase()}",
             url = selected.url,
@@ -428,13 +584,91 @@ fun MaddookieApp(
             alternatives = enabled,
             audioTrack = onlineAudio,
             audioResolving = false,
-            audioError = null,
+            audioError = languageNotice,
+            providerStatus = null,
+            playbackNotice = languageNotice,
             episode = episode,
             episodeTitle = rows.firstOrNull { it.number == episode }?.title,
             episodes = numbers,
             episodeTitles = rows.mapNotNull { row -> row.title?.takeIf(String::isNotBlank)?.let { row.number to it } }.toMap(),
             episodeThumbnails = rows.mapNotNull { row -> row.thumbnail?.takeIf(String::isNotBlank)?.let { row.number to it } }.toMap(),
         )
+    }
+
+    fun changePlaybackResolution(target: Screen.Player, preferred: String, position: Double) {
+        val anime = target.detail ?: return
+        val episode = target.episode ?: return
+        if (target.url?.startsWith("http", ignoreCase = true) != true) return
+        playerResolveJob?.cancel()
+        val generation = playerResolveGeneration.incrementAndGet()
+        val label = resolutionLabel(preferred)
+        logger.info { "quality change requested resolution=$preferred position=$position" }
+        screen = target.copy(
+            providerStatus = "Changing quality… reconnecting.",
+            playbackNotice = "Changing quality… reconnecting.",
+        )
+        playerResolveJob = scope.launch {
+            try {
+                val settingsNow = settingsStore.settings.value
+                val fallbackLanguage = settingsNow.preferredAudioLanguage
+                val requestedLanguage = audioPreferences.get(anime.id) ?: fallbackLanguage
+                val sources = animeVideoProviders.sources(
+                    anilistId = anime.id,
+                    malId = anime.malId,
+                    titles = listOfNotNull(anime.title, anime.titleRomaji, anime.titleNative) + anime.synonyms,
+                    episode = episode,
+                    dub = playbackAudio(target.audioTrack, settingsNow.audio).equals("Dub", true),
+                    refresh = true,
+                    adult = isSillyMode || me.flamewall.maddookie.app.data.adultProviderLookup(anime.isAdult, anime.genres),
+                    mode = me.flamewall.maddookie.app.data.ProviderSelectionMode.PLAYBACK,
+                    language = requestedLanguage,
+                    fallbackLanguage = fallbackLanguage,
+                )
+                if (generation != playerResolveGeneration.get()) return@launch
+                val enabled = me.flamewall.maddookie.app.data.prioritizeServers(
+                    sources,
+                    if (isSillyMode) settingsNow.caveServerPriority else settingsNow.serverPriority,
+                )
+                val selected = pickPlaybackSource(enabled, preferred)
+                val now = screen as? Screen.Player ?: return@launch
+                if (now.detail?.id != anime.id || now.episode != episode) return@launch
+                if (selected == null) {
+                    screen = now.copy(
+                        providerStatus = null,
+                        playbackNotice = "No $label stream found; keeping the current quality.",
+                    )
+                    return@launch
+                }
+                if (selected.url == now.url) {
+                    screen = now.copy(
+                        providerStatus = null,
+                        playbackNotice = "Already using the $label stream.",
+                    )
+                    return@launch
+                }
+                screen = now.copy(
+                    title = "${anime.title} · Episode ${formatPlayerEpisode(episode)} · ${selected.provider} ${selected.quality ?: selected.format.uppercase()}",
+                    url = selected.url,
+                    headers = selected.headers,
+                    alternatives = enabled,
+                    audioTrack = selected.audio,
+                    audioResolving = false,
+                    audioError = null,
+                    providerStatus = null,
+                    playbackNotice = null,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                val now = screen as? Screen.Player
+                if (now?.detail?.id == anime.id && now.episode == episode) {
+                    screen = now.copy(
+                        providerStatus = null,
+                        playbackNotice = "Couldn't change quality: ${failure.message ?: "unknown error"}",
+                    )
+                }
+            }
+        }
     }
 
     fun smartDownloadNext(anime: AnimeDetail?, episode: Double, audio: String) {
@@ -452,12 +686,18 @@ fun MaddookieApp(
         scope.launch {
             try {
                 val titles = listOfNotNull(anime.title, anime.titleRomaji, anime.titleNative) + anime.synonyms
+                val fallbackLanguage = settingsStore.settings.value.preferredAudioLanguage
+                val requestedLanguage = audioPreferences.get(anime.id) ?: fallbackLanguage
                 val sources = animeVideoProviders.sources(
                     anilistId = anime.id,
                     malId = anime.malId,
                     titles = titles,
                     episode = episode,
                     dub = onlineAudio.equals("Dub", ignoreCase = true),
+                    adult = me.flamewall.maddookie.app.data.adultProviderLookup(anime.isAdult, anime.genres),
+                    mode = me.flamewall.maddookie.app.data.ProviderSelectionMode.DOWNLOAD,
+                    language = requestedLanguage,
+                    fallbackLanguage = fallbackLanguage,
                 )
                 val source = me.flamewall.maddookie.app.data.pickDownloadSource(
                     sources,
@@ -482,6 +722,7 @@ fun MaddookieApp(
                     downloadRoot = root,
                     anime = anime.toCard(),
                     headers = source.headers,
+                    provider = source.provider,
                     maxHeight = 1080,
                     onDownloaded = { completed, entry ->
                         smartDownloadFiles[completed.id] = entry
@@ -506,6 +747,10 @@ fun MaddookieApp(
                             episode = episode,
                             dub = onlineAudio.equals("Dub", ignoreCase = true),
                             refresh = exclusions.urls.isNotEmpty(),
+                            adult = me.flamewall.maddookie.app.data.adultProviderLookup(anime.isAdult, anime.genres),
+                            mode = me.flamewall.maddookie.app.data.ProviderSelectionMode.DOWNLOAD,
+                            language = requestedLanguage,
+                            fallbackLanguage = fallbackLanguage,
                         )
                         me.flamewall.maddookie.app.data.pickDownloadSource(
                             fresh,
@@ -551,6 +796,15 @@ fun MaddookieApp(
 
     var paletteOpen by remember { mutableStateOf(false) }
 
+    LaunchedEffect(settings.expMenuAmbience, screen is Screen.Player, screen is Screen.Watch, isSillyMode, settings.caveMusic, showIntro, mpvBootstrapDone) {
+        menuAmbience.update(
+            enabled = settings.expMenuAmbience,
+            video = screen is Screen.Player || screen is Screen.Watch,
+            otherAudio = !mpvBootstrapDone || showIntro || (isSillyMode && settings.caveMusic),
+        )
+    }
+    DisposableEffect(menuAmbience) { onDispose { menuAmbience.close() } }
+
     LaunchedEffect(isSillyMode, settings.caveMusic) {
         if (isSillyMode && settings.caveMusic) SillyMode.start() else SillyMode.stop()
     }
@@ -561,8 +815,10 @@ fun MaddookieApp(
         onDispose { SillyMode.stop() }
     }
 
+    val appearanceEffect = effectiveAppearanceEffect(settings, screen is Screen.Player)
     Box(
         Modifier.fillMaxSize()
+            .appearanceOverlay(appearanceEffect)
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown &&
                     (event.isCtrlPressed || event.isMetaPressed) &&
@@ -619,6 +875,10 @@ fun MaddookieApp(
                     if (settings.expFadeTransitions) screenTransition
                     else EnterTransition.None togetherWith ExitTransition.None
                 },
+                // Payload updates (resolved stream URL, audio merge, error text) must not count
+                // as a new route: doing so briefly composed two PlayerScreens and therefore two
+                // mpv engines for the same playback session.
+                contentKey = { target -> target.animatedContentKey() },
                 label = "screen",
             ) { target ->
                 Box(Modifier.fillMaxSize().appEnter()) {
@@ -672,8 +932,6 @@ fun MaddookieApp(
                     Screen.Settings -> SettingsScreen(
                         settings = settings,
                         caveMode = isSillyMode,
-                        caveCatalog = caveCatalog,
-                        normalCatalog = mediaProviders,
                         repository = repository,
                         videoProviders = normalVideoProviders,
                         discordState = discordState,
@@ -692,10 +950,10 @@ fun MaddookieApp(
                         onOpenAnime = { navigateTo(Screen.Detail(it)) },
                     )
                     Screen.Profile -> ProfileScreen(
-                        settings = settings,
-                        onSettingsChange = ::updateSettings,
-                        onOpenAnime = { navigateTo(Screen.Detail(it)) },
-                    )
+                settings = settings,
+                onSettingsChange = ::updateSettings,
+                onOpenAnime = { navigateTo(Screen.Detail(it)) },
+            )
                     Screen.Downloads -> if (isSillyMode) me.flamewall.maddookie.app.screens.CaveDownloadsScreen(
                         downloads = caveDownloads,
                         onPlay = { entry -> navigateTo(localPlayerScreen(entry.anime.toDetail(), entry)) },
@@ -750,7 +1008,13 @@ onWatch = { detail, episode, serverSelectionEnabled ->
     if (local != null) {
         navigateTo(localPlayerScreen(detail, local))
     } else {
-        navigateTo(Screen.Watch(detail, wanted, serverSelectionEnabled = serverSelectionEnabled))
+        scope.launch {
+            if (animeVideoProviders.hasProviders()) {
+                navigateTo(Screen.Watch(detail, wanted, serverSelectionEnabled = serverSelectionEnabled))
+            } else {
+                showProviderPrompt = true
+            }
+        }
     }
                         },
                         onPlayRecap = { title, stream ->
@@ -775,6 +1039,10 @@ onWatch = { detail, episode, serverSelectionEnabled ->
                         repository = repository,
                         providers = animeVideoProviders,
                         initialEpisode = target.initialEpisode,
+                        initialDub = settings.audio.equals("dub", ignoreCase = true),
+                        preferredLanguage = audioPreferences.get(target.detail.id)
+                            ?: settings.preferredAudioLanguage,
+                        fallbackLanguage = settings.preferredAudioLanguage,
                         serverSelectionEnabled = target.serverSelectionEnabled,
                         serverPriority = if (isSillyMode) settings.caveServerPriority else settings.serverPriority,
                         caveMode = isSillyMode,
@@ -782,6 +1050,9 @@ onWatch = { detail, episode, serverSelectionEnabled ->
                         continueStore = continueStore,
                         onBack = ::goBack,
                         onPlay = { title, url, headers, alternatives, episode, episodeTitle, episodes, episodeTitles, episodeThumbnails ->
+                            alternatives.firstOrNull { it.url == url }?.audioLanguage?.code?.let {
+                                audioPreferences.remember(target.detail.id, it)
+                            }
                             navigateTo(
                                 Screen.Player(
                                     title = title,
@@ -817,7 +1088,6 @@ onWatch = { detail, episode, serverSelectionEnabled ->
                                 return@LaunchedEffect
                             }
                             val fetchDub = !currentAudio.equals("Dub", true)
-                            mergedAudioKeys.value = mergedAudioKeys.value + key
                             screen = current.copy(audioResolving = true, audioError = null)
                             var failure = false
                             val others = try {
@@ -827,6 +1097,7 @@ onWatch = { detail, episode, serverSelectionEnabled ->
                                     titles = listOfNotNull(anime.title, anime.titleRomaji, anime.titleNative) + anime.synonyms,
                                     episode = episodeNumber,
                                     dub = fetchDub,
+                                    adult = me.flamewall.maddookie.app.data.adultProviderLookup(anime.isAdult, anime.genres),
                                 )
                             } catch (cancelled: CancellationException) {
                                 mergedAudioKeys.value = mergedAudioKeys.value - key
@@ -838,6 +1109,9 @@ onWatch = { detail, episode, serverSelectionEnabled ->
                             }
                             val now = screen as? Screen.Player ?: return@LaunchedEffect
                             if (now.detail?.id != anime.id || now.episode != episodeNumber) return@LaunchedEffect
+                            if (others.isNotEmpty()) {
+                                mergedAudioKeys.value = mergedAudioKeys.value + key
+                            }
                             screen = now.copy(
                                 alternatives = me.flamewall.maddookie.app.data.prioritizeServers(mergeVideoSources(now.alternatives + others), if (isSillyMode) settingsStore.settings.value.caveServerPriority else settingsStore.settings.value.serverPriority),
                                 audioResolving = false,
@@ -853,6 +1127,8 @@ audioUrl = target.audioUrl,
 alternatives = me.flamewall.maddookie.app.data.prioritizeServers(target.alternatives, if (isSillyMode) settings.caveServerPriority else settings.serverPriority),
                             audioResolving = target.audioResolving,
                             audioError = target.audioError,
+                            providerStatus = target.providerStatus,
+                            playbackNotice = target.playbackNotice,
                             episode = target.episode,
                             episodeTitle = target.episodeTitle,
                             durationMinutes = target.detail?.duration,
@@ -873,7 +1149,20 @@ alternatives = me.flamewall.maddookie.app.data.prioritizeServers(target.alternat
                                 val serverName = source.server.takeIf(String::isNotBlank) ?: source.provider
                                 ActionBreadcrumbs.record("Clicked server: $serverName")
                                 me.flamewall.maddookie.app.data.ServerLog.info("Playback manually selected ${me.flamewall.maddookie.app.data.ServerLog.label(source)}")
-                                logger.info { "server selected provider=${source.provider} server=${source.server} quality=${source.quality} url=${source.url}" }
+                                // A manual choice supersedes any in-flight automatic resolution.
+                                playerResolveJob?.cancel()
+                                playerResolveGeneration.incrementAndGet()
+                                target.detail?.id?.let { seriesId ->
+                                    audioPreferences.remember(
+                                        seriesId,
+                                        source.audioLanguage.code ?: source.language,
+                                    )
+                                }
+                                logger.info {
+                                    "server selected provider=${source.provider} server=${source.server} " +
+                                        "quality=${source.quality} url=${me.flamewall.maddookie.app.data.ProviderLog.sanitize(source.url)} " +
+                                        "headers=${source.headers.keys.sorted().joinToString(",")}"
+                                }
                                 screen = target.copy(
                                     title = "${target.detail?.title ?: target.title.substringBefore(" · Episode ")} · Episode ${formatPlayerEpisode(target.episode ?: 1.0)} · ${source.provider} ${source.quality ?: source.format.uppercase()}",
                                     url = source.url,
@@ -881,15 +1170,39 @@ alternatives = me.flamewall.maddookie.app.data.prioritizeServers(target.alternat
                                     audioTrack = source.audio,
                                     audioResolving = false,
                                     audioError = null,
+                                    providerStatus = null,
+                                    playbackNotice = null,
                                 )
                             },
                             onSmartDownload = { nextEpisode ->
                                 smartDownloadNext(target.detail, nextEpisode, target.audioTrack)
                             },
                             onSmartDelete = { oldEpisode -> deleteSmartDownload(target.detail, oldEpisode) },
+                            onResolutionChange = { resolution, position ->
+                                changePlaybackResolution(target, resolution, position)
+                            },
                             onEpisodeChange = { episode ->
-                                if (target.detail != null) scope.launch { resolvePlayerEpisode(target, episode, target.audioTrack) }
-                                else screen = target.copy(episode = episode, episodeTitle = target.episodeTitles[episode])
+                                if (target.detail != null) {
+                                    playerResolveJob?.cancel()
+                                    val generation = playerResolveGeneration.incrementAndGet()
+                                    val optimistic = target.copy(
+                                        episode = episode,
+                                        episodeTitle = target.episodeTitles[episode],
+                                        url = null,
+                                        headers = emptyMap(),
+                                        alternatives = emptyList(),
+                                        audioResolving = false,
+                                        audioError = null,
+                                        providerStatus = "Connecting to fastest server (attempt 1 of 4)…",
+                                        playbackNotice = null,
+                                    )
+                                    screen = optimistic
+                                    playerResolveJob = scope.launch {
+                                        resolvePlayerEpisode(optimistic, episode, target.audioTrack, generation)
+                                    }
+                                } else {
+                                    screen = target.copy(episode = episode, episodeTitle = target.episodeTitles[episode])
+                                }
                             },
                             onPresence = { presence ->
                                 if (privatePlayback) {
@@ -972,10 +1285,70 @@ alternatives = me.flamewall.maddookie.app.data.prioritizeServers(target.alternat
             },
         )
     }
+
+    if (showProviderPrompt) {
+        AlertDialog(
+            onDismissRequest = { showProviderPrompt = false },
+            title = { Text("No providers installed", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "Maddookie ships without default providers. Import a .wasm or .json extension from the Providers screen to start watching.",
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showProviderPrompt = false
+                        navigateTo(Screen.Providers)
+                    },
+                ) {
+                    Text("Open Providers", color = MaddookieColors.Primary, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showProviderPrompt = false }) {
+                    Text("Cancel", color = MaddookieColors.MutedForeground, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            containerColor = MaddookieColors.Card,
+            titleContentColor = MaddookieColors.Foreground,
+            textContentColor = MaddookieColors.MutedForeground,
+        )
+    }
+
+}
+
+
+private fun Screen.animatedContentKey(): String = when (this) {
+    is Screen.Detail -> "detail:$id"
+    is Screen.Watch -> "watch:$navId"
+    // One player composition per title. Episode, source, audio and error updates keep the key;
+// PlayerScreen disposes the old engine before creating the next one.
+    is Screen.Player -> "player:${detail?.id ?: title}"
+    else -> this::class.simpleName ?: toString()
 }
 
 private fun formatPlayerEpisode(number: Double): String =
     if (number % 1.0 == 0.0) number.toLong().toString() else number.toString()
+
+internal fun pickPlaybackSource(sources: List<AnimeVideoSource>, preferred: String): AnimeVideoSource? {
+    val cap = when (preferred) {
+        "1080p" -> 1080
+        "720p" -> 720
+        "480p" -> 480
+        "360p" -> 360
+        else -> return sources.firstOrNull()
+    }
+    val within = sources.filter { sourceHeight(it.quality).let { height -> height == 0 || height <= cap } }
+    if (within.isEmpty()) return sources.minByOrNull { sourceHeight(it.quality) }
+    val best = within.maxOf { sourceHeight(it.quality) }
+    return within.firstOrNull { sourceHeight(it.quality) == best } ?: within.first()
+}
+
+private fun resolutionLabel(value: String): String =
+    if (value == "auto") "Auto" else value
 
 private fun AnimeDetail.toCard() = AnimeCard(
     id = id,

@@ -11,9 +11,11 @@ import me.flamewall.maddookie.core.net.AniListClient
 import java.net.InetSocketAddress
 import java.net.http.HttpClient
 import java.nio.file.Files
+import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DataLayerEdgeCaseTest {

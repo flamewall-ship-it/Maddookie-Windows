@@ -62,11 +62,12 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Slider
 import me.flamewall.maddookie.app.data.ContinueStoreInstance
 import me.flamewall.maddookie.app.data.AnimeEpisode
 import me.flamewall.maddookie.app.data.AnimeVideoSource
+import me.flamewall.maddookie.app.data.isLikelyPlayableStream
 import me.flamewall.maddookie.app.data.AnimeSubtitleSource
 import me.flamewall.maddookie.app.data.AppSettings
 import me.flamewall.maddookie.app.data.DiscordPlaybackInfo
@@ -74,7 +75,6 @@ import me.flamewall.maddookie.app.data.Presence
 import me.flamewall.maddookie.app.data.PlayerAction
 import me.flamewall.maddookie.app.data.ScreenshotSaver
 import me.flamewall.maddookie.app.data.AniListSync
-import me.flamewall.maddookie.app.data.AudioLanguages
 import me.flamewall.maddookie.app.data.MyAnimeListSync
 import me.flamewall.maddookie.app.player.MpvPlaybackEngine
 import me.flamewall.maddookie.app.player.PlayerAudioChoice
@@ -86,6 +86,7 @@ import me.flamewall.maddookie.core.model.AnimeDetail
 import me.flamewall.maddookie.core.model.SkipTimes
 import me.flamewall.maddookie.core.model.Window
 import me.flamewall.maddookie.core.net.AniSkipClient
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -128,6 +129,8 @@ fun PlayerScreen(
     alternatives: List<AnimeVideoSource> = emptyList(),
     audioResolving: Boolean = false,
     audioError: String? = null,
+    providerStatus: String? = null,
+    playbackNotice: String? = null,
     detail: AnimeDetail? = null,
     settings: AppSettings = AppSettings(),
     continueStore: me.flamewall.maddookie.app.data.ContinueStore = ContinueStoreInstance,
@@ -140,6 +143,7 @@ fun PlayerScreen(
     onToggleFullscreen: () -> Unit = {},
     onSourceSelect: (AnimeVideoSource) -> Unit = {},
     onEpisodeChange: (Double) -> Unit = {},
+    onResolutionChange: (String, Double) -> Unit = { _, _ -> },
     onSmartDownload: (Double) -> Unit = {},
     onSmartDelete: (Double) -> Unit = {},
     onPresence: (Presence?) -> Unit = {},
@@ -148,13 +152,33 @@ fun PlayerScreen(
     val privacyLatch = remember { me.flamewall.maddookie.app.data.PlaybackPrivacyGate(privatePlayback) }
     if (privatePlayback) privacyLatch.protect()
     val isPrivatePlayback = privacyLatch.isPrivate
+    val scope = rememberCoroutineScope()
     val orderedEpisodes = remember(episodes) { episodes.filter { it.isFinite() }.distinct().sorted() }
     val previous = remember(orderedEpisodes, episode) { previousEpisodeNumber(orderedEpisodes, episode) }
     val next = remember(orderedEpisodes, episode) { nextEpisodeNumber(orderedEpisodes, episode) }
+    var isTransitioningEpisode by remember { mutableStateOf(false) }
+    val requestEpisodeChange: (Double) -> Unit = { target ->
+        if (!isTransitioningEpisode && target != episode) {
+            isTransitioningEpisode = true
+            onEpisodeChange(target)
+        }
+    }
+    LaunchedEffect(episode, url, audioError) {
+        if (isTransitioningEpisode && (url != null || audioError != null)) isTransitioningEpisode = false
+    }
+    LaunchedEffect(isTransitioningEpisode) {
+        if (isTransitioningEpisode) {
+            delay(12_000)
+            isTransitioningEpisode = false
+        }
+    }
     val fallbackDurationSeconds = remember(durationMinutes) {
         ((durationMinutes ?: 24).coerceAtLeast(1) * 60).toDouble()
     }
-    val selectedSource = remember(alternatives, url) { alternatives.firstOrNull { it.url == url } ?: alternatives.firstOrNull() }
+    val playableAlternatives = remember(alternatives) { alternatives.filter(::isLikelyPlayableStream) }
+    val selectedSource = remember(playableAlternatives, url) {
+        playableAlternatives.firstOrNull { it.url == url } ?: playableAlternatives.firstOrNull()
+    }
 
     val aniskip = remember { AniSkipClient() }
     var skipTimes by remember(title, episode) { mutableStateOf<SkipTimes?>(null) }
@@ -188,10 +212,49 @@ fun PlayerScreen(
     val presenceReporter = rememberUpdatedState(onPresence)
     val reportPresence = remember { { p: Presence? -> privacyLatch.whenAllowed { presenceReporter.value(p) } } }
     val currentAlternatives = rememberUpdatedState(alternatives)
+    val currentOnSourceSelect = rememberUpdatedState(onSourceSelect)
+    var failedSourceUrls by remember(detail?.id, episode) { mutableStateOf<Set<String>>(emptySet()) }
 
-    val hasStream = url?.takeIf(String::isNotBlank) != null
+    val chooseSource: (AnimeVideoSource) -> Unit = { source ->
+        failedSourceUrls = failedSourceUrls - source.url
+        currentOnSourceSelect.value(source)
+    }
+
+    val selectNextSource: (String, String) -> Unit = { failedUrl, reason ->
+        scope.launch {
+            if (failedUrl in failedSourceUrls) return@launch
+            failedSourceUrls = failedSourceUrls + failedUrl
+            val failed = currentAlternatives.value.firstOrNull { it.url == failedUrl }
+            if (failed != null) {
+                me.flamewall.maddookie.app.data.ServerLog.warn(
+                    "Playback failed ${me.flamewall.maddookie.app.data.ServerLog.label(failed)} $reason",
+                )
+                detail?.let { anime ->
+                    me.flamewall.maddookie.app.data.SeriesProviderPerformanceStoreInstance.recordFailure(
+                        seriesId = anime.id.toString(),
+                        providerId = failed.provider,
+                        isNsfw = me.flamewall.maddookie.app.data.adultProviderLookup(anime.isAdult, anime.genres),
+                        resolutionMs = 15_000L,
+                    )
+                }
+            }
+            val next = me.flamewall.maddookie.app.data.nextPlayableSource(
+                currentAlternatives.value,
+                failedUrl,
+                failedSourceUrls,
+            )
+            if (next != null) {
+                currentOnSourceSelect.value(next)
+            } else {
+                me.flamewall.maddookie.app.data.ServerLog.warn("No playable fallback source after failure")
+            }
+        }
+    }
+
+    val playbackUrl = url?.takeIf(String::isNotBlank)
+    val hasStream = playbackUrl != null
     val engine = remember(detail?.id, episode, settings.expMpvBuffering, hasStream, audioUrl) {
-        url?.takeIf(String::isNotBlank)?.let { stream ->
+        playbackUrl?.let { stream ->
             MpvPlaybackEngine(
                 url = stream,
                 headers = headers,
@@ -206,32 +269,30 @@ fun PlayerScreen(
                 gpuAcceleration = settings.gpuAcceleration,
                 experimentalBuffering = settings.expMpvBuffering,
                 preferredAudioLanguage = selectedSource?.audioLanguage,
+                preferredAudioIsDub = selectedSource?.audio.equals("Dub", true),
                 presenceInfo = playbackInfo,
                 onPresence = reportPresence,
-                onSourceFailure = { failedUrl, reason ->
-                    currentAlternatives.value.firstOrNull { it.url == failedUrl }?.let { source ->
-                        me.flamewall.maddookie.app.data.ServerLog.warn("Playback failed ${me.flamewall.maddookie.app.data.ServerLog.label(source)} $reason")
-                    }
-                },
+                onSourceFailure = selectNextSource,
             )
         }
     }
-    LaunchedEffect(engine, url, headers) {
+    LaunchedEffect(engine, playbackUrl, headers) {
         val player = engine ?: return@LaunchedEffect
-        val targetUrl = url?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+        val targetUrl = playbackUrl ?: return@LaunchedEffect
         if (targetUrl == player.currentUrl) return@LaunchedEffect
         player.switchSource(
             url = targetUrl,
             headers = headers,
             subtitles = selectedSource?.subtitles.orEmpty(),
             audioLanguage = selectedSource?.audioLanguage,
+            audioIsDub = selectedSource?.audio.equals("Dub", true),
             label = selectedSource?.let { source ->
                 listOf(source.provider, source.server).filter(String::isNotBlank).joinToString(" · ")
             },
         )
     }
-    val audioChoices = remember(engine?.audioTracks, alternatives, url) {
-        buildAudioChoices(engine?.audioTracks.orEmpty(), alternatives, url)
+    val audioChoices = remember(engine?.audioTracks, playableAlternatives, url, engine?.currentLoadedUrl) {
+        buildAudioChoices(engine?.audioTracks.orEmpty(), playableAlternatives, engine?.currentLoadedUrl ?: url)
     }
     LaunchedEffect(engine, settings.subtitleAppearance) {
         engine?.applySubtitleAppearance(settings.subtitleAppearance)
@@ -298,6 +359,30 @@ fun PlayerScreen(
     val simulatedWasActive = rememberUpdatedState(engine == null)
     DisposableEffect(simulatedWasActive) {
         onDispose { if (simulatedWasActive.value) reportPresence(null) }
+    }
+    var accumulatedSeekSeconds by remember { mutableStateOf(0.0) }
+    var seekJob by remember { mutableStateOf<Job?>(null) }
+    fun requestSeek(delta: Double) {
+        if (isTransitioningEpisode || !delta.isFinite() || delta == 0.0) return
+        accumulatedSeekSeconds += delta
+        seekJob?.cancel()
+        seekJob = scope.launch {
+            delay(150)
+            if (isTransitioningEpisode) return@launch
+            val amount = accumulatedSeekSeconds
+            accumulatedSeekSeconds = 0.0
+            val player = engine
+            if (player != null) player.seekRelative(amount)
+            else simulatedPosition = (simulatedPosition + amount).coerceIn(0.0, fallbackDurationSeconds)
+        }
+    }
+    LaunchedEffect(engine, episode) {
+        seekJob?.cancel()
+        seekJob = null
+        accumulatedSeekSeconds = 0.0
+    }
+    DisposableEffect(Unit) {
+        onDispose { seekJob?.cancel() }
     }
 
     val animeCard = remember(detail, title, showTitle) {
@@ -403,7 +488,7 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(engine, engine?.hasEnded, settings.autoplayNextEpisode) {
-        if (engine?.hasEnded == true && settings.autoplayNextEpisode) next?.let(onEpisodeChange)
+        if (engine?.hasEnded == true && settings.autoplayNextEpisode) next?.let(requestEpisodeChange)
     }
 
     val smartDownloader by rememberUpdatedState(onSmartDownload)
@@ -466,7 +551,7 @@ fun PlayerScreen(
             remaining -= 1
         }
         upNextCountdown = null
-        nextEpisode.value?.let(onEpisodeChange)
+        nextEpisode.value?.let(requestEpisodeChange)
     }
 
     LaunchedEffect(engine, engine?.hasEnded, animeCard?.malId, episode, isPrivatePlayback) {
@@ -550,17 +635,7 @@ fun PlayerScreen(
                     simulatedPlaying = !simulatedPlaying
                 }
             },
-            onSeekRelative = { delta ->
-                val action = when (delta) {
-                    5.0 -> PlayerAction.SEEK_FORWARD_5
-                    -5.0 -> PlayerAction.SEEK_BACKWARD_5
-                    10.0 -> PlayerAction.SEEK_FORWARD_10
-                    -10.0 -> PlayerAction.SEEK_BACKWARD_10
-                    else -> null
-                }
-                if (engine != null && action != null) engine.runPlayerAction(action)
-                else simulatedPosition = (simulatedPosition + delta).coerceIn(0.0, fallbackDurationSeconds)
-            },
+            onSeekRelative = { delta -> requestSeek(delta) },
             onVolumeChange = { delta ->
                 val action = if (delta > 0) PlayerAction.VOLUME_UP else PlayerAction.VOLUME_DOWN
                 val next = (settings.volume + delta).coerceIn(0, 100)
@@ -692,9 +767,18 @@ fun PlayerScreen(
         },
     ) {
         if (!isPipMode) videoSurface(Modifier.fillMaxSize())
+        var localPlaybackNotice by remember(playbackNotice) { mutableStateOf(playbackNotice) }
+        LaunchedEffect(playbackNotice) {
+            if (playbackNotice != null) {
+                delay(6_000L)
+                localPlaybackNotice = null
+            }
+        }
         val notice = screenshotNotice
             ?: engine?.switchError
             ?: engine?.error
+            ?: providerStatus
+            ?: localPlaybackNotice
             ?: engine?.takeIf { it.isLoading && it.videoFrame == null }?.let { "Buffering…" }
         if (notice != null) {
             Text(
@@ -744,7 +828,7 @@ fun PlayerScreen(
                 PlayerUpNextCard(
                     label = nextNumber?.let { "Episode ${formatEpisodeNumber(it)}" } ?: "Next episode",
                     countdown = upNextCountdown,
-                    onPlay = { nextNumber?.let(onEpisodeChange) },
+                    onPlay = { nextNumber?.let(requestEpisodeChange) },
                     onStay = { upNextDismissed = true },
                 )
             }
@@ -763,14 +847,11 @@ fun PlayerScreen(
             durationSeconds = durationSeconds,
             isPlaying = isPlaying,
             canControl = engine?.error == null,
-            canPrevious = previous != null,
-            canNext = next != null,
+            canPrevious = previous != null && !isTransitioningEpisode,
+            canNext = next != null && !isTransitioningEpisode,
             onBack = onBack,
-            onPrevious = { previous?.let(onEpisodeChange) },
-            onRewind = {
-                if (engine != null) engine.seekRelative(-10.0)
-                else simulatedPosition = (simulatedPosition - 10.0).coerceAtLeast(0.0)
-            },
+            onPrevious = { previous?.let(requestEpisodeChange) },
+            onRewind = { requestSeek(-10.0) },
             onPlayPause = {
                 if (engine != null) {
                     engine.togglePause()
@@ -779,17 +860,14 @@ fun PlayerScreen(
                     simulatedPlaying = !simulatedPlaying
                 }
             },
-            onForward = {
-                if (engine != null) engine.seekRelative(10.0)
-                else simulatedPosition = (simulatedPosition + 10.0).coerceAtMost(fallbackDurationSeconds)
-            },
-            onNext = { next?.let(onEpisodeChange) },
+            onForward = { requestSeek(10.0) },
+            onNext = { next?.let(requestEpisodeChange) },
             onSeek = { seconds ->
                 if (engine != null) engine.seekTo(seconds)
                 else simulatedPosition = seconds.coerceIn(0.0, fallbackDurationSeconds)
             },
             bottomLeftActions = {
-                Icon(Icons.Rounded.VolumeUp, contentDescription = "Volume", tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.padding(start = 4.dp).size(17.dp))
+                Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "Volume", tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.padding(start = 4.dp).size(17.dp))
                 Slider(
                     value = settings.volume.toFloat(),
                     onValueChange = { onSettingsChange(settings.copy(volume = it.toInt())) },
@@ -801,14 +879,10 @@ fun PlayerScreen(
                 if (settings.showSkipButton && skipTimes == null) PlayerActionPill(
                     label = "Skip ${settings.skipButtonSeconds}s",
                     icon = Icons.Rounded.FastForward,
-                    onClick = {
-                        val delta = settings.skipButtonSeconds.toDouble()
-                        if (engine != null) engine.seekRelative(delta)
-                        else simulatedPosition = (simulatedPosition + delta).coerceAtMost(fallbackDurationSeconds)
-                    },
+                    onClick = { requestSeek(settings.skipButtonSeconds.toDouble()) },
                     showLabel = showLabels,
                 )
-                if (alternatives.isNotEmpty()) PlayerActionPill(
+                if (playableAlternatives.isNotEmpty()) PlayerActionPill(
                     label = selectedSource?.provider ?: "Sources",
                     icon = Icons.Rounded.Dns,
                     onClick = { openPanel = "sources" },
@@ -820,9 +894,9 @@ fun PlayerScreen(
                     onClick = { openPanel = "episodes" },
                     showLabel = true,
                 )
-                val currentAudio = audioChoices.firstOrNull(PlayerAudioChoice::selected) ?: audioChoices.firstOrNull()
+                val currentAudio = audioChoices.firstOrNull(PlayerAudioChoice::selected)
                 if (audioChoices.size > 1 || audioResolving) PlayerActionPill(
-                    label = currentAudio?.language?.let { "Audio · ${AudioLanguages.shortName(it)}" } ?: "Audio",
+                    label = currentAudio?.label?.let { "Audio · $it" } ?: "Audio",
                     icon = Icons.Rounded.GraphicEq,
                     onClick = { openPanel = "audio" },
                     showLabel = true,
@@ -840,7 +914,7 @@ fun PlayerScreen(
         PlayerPanelLayer(
             panel = openPanel,
             onDismiss = { openPanel = null },
-            sources = alternatives,
+            sources = playableAlternatives,
             selectedSourceUrl = url,
             subtitles = engine?.subtitleTracks.orEmpty(),
             subtitleSources = selectedSource?.subtitles.orEmpty(),
@@ -856,6 +930,11 @@ fun PlayerScreen(
             onSpeedChange = { playbackSpeed = it },
             screenSize = settings.contentScale,
             onScreenSizeChange = { onSettingsChange(settings.copy(contentScale = it)) },
+            resolution = settings.preferredResolution,
+            onResolutionChange = { value ->
+                onSettingsChange(settings.copy(preferredResolution = value))
+                onResolutionChange(value, positionSeconds)
+            },
             autoplayNext = settings.autoplayNextEpisode,
             onAutoplayNextChange = { onSettingsChange(settings.copy(autoplayNextEpisode = it)) },
             onAudioChoice = { choice ->
@@ -866,11 +945,15 @@ fun PlayerScreen(
                     openPanel = null
                 } else if (source != null) {
                     openPanel = null
-                    onSourceSelect(source)
+                    if (engine?.currentLoadedUrl == source.url) {
+                        engine.selectAudioForSource(source.audioLanguage, source.audio.equals("Dub", true))
+                    } else {
+                        chooseSource(source)
+                    }
                 }
             },
-            onSourceSelect = { source -> openPanel = null; onSourceSelect(source) },
-            onEpisodeSelect = { selectedEpisode -> openPanel = null; onEpisodeChange(selectedEpisode) },
+            onSourceSelect = { source -> openPanel = null; chooseSource(source) },
+            onEpisodeSelect = { selectedEpisode -> openPanel = null; requestEpisodeChange(selectedEpisode) },
             onSubtitleSelect = { track, source ->
                 if (source != null) engine?.addSubtitle(source) else engine?.selectSubtitleTrack(track)
                 openPanel = null

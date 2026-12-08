@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
@@ -40,11 +42,13 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Sync
@@ -92,7 +96,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -106,31 +112,36 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.flamewall.maddookie.app.data.AppSettings
+import me.flamewall.maddookie.app.data.ServerPreference
 import me.flamewall.maddookie.app.data.AniListRepository
 import me.flamewall.maddookie.app.data.AppBackup
 import me.flamewall.maddookie.app.data.AppSettingsStore
+import me.flamewall.maddookie.app.data.AppearanceEffect
 import me.flamewall.maddookie.app.data.AutoDetectCandidate
 import me.flamewall.maddookie.app.data.AutoDetectScan
 import me.flamewall.maddookie.app.data.AutoDetectService
 import me.flamewall.maddookie.app.data.BackupDocument
 import me.flamewall.maddookie.app.data.DataTransfer
 import me.flamewall.maddookie.app.data.DirectMediaDownloader
-import me.flamewall.maddookie.app.data.DiscordOAuth
-import me.flamewall.maddookie.app.data.DiscordOAuthState
-import me.flamewall.maddookie.app.data.DiscordOAuthStatus
+import me.flamewall.maddookie.app.data.RecapStoreInstance
+import me.flamewall.maddookie.app.data.YtDlp
 import me.flamewall.maddookie.app.data.DiscordPresenceState
 import me.flamewall.maddookie.app.data.DiscordPresenceStatus
 import me.flamewall.maddookie.app.data.DefaultPlayerKeyBindings
 import me.flamewall.maddookie.app.data.PlayerAction
 import me.flamewall.maddookie.app.data.playerKeyLabel
 import me.flamewall.maddookie.app.data.rebindPlayerKey
+import me.flamewall.maddookie.app.data.MADDOOKIE_ICON_URL
 import me.flamewall.maddookie.app.ui.MaddookieColors
-import me.flamewall.maddookie.app.ui.BrandMark
 import me.flamewall.maddookie.app.ui.DiscordProfilePreview
 import me.flamewall.maddookie.app.ui.appEnter
 import me.flamewall.maddookie.app.ui.adaptiveGlass
 import me.flamewall.maddookie.app.ui.PageScrollbar
 import me.flamewall.maddookie.app.ui.ThemeEditor
+import me.flamewall.maddookie.app.ui.UiLanguage
+import me.flamewall.maddookie.app.ui.UiText
+import me.flamewall.maddookie.app.ui.uiText
+import me.flamewall.maddookie.app.ui.englishOverrideEnabled
 import me.flamewall.maddookie.app.ui.glassSurface
 import me.flamewall.maddookie.app.ui.theme.LocalAppearance
 import me.flamewall.maddookie.app.ui.theme.ScrollAnimationDuration
@@ -150,8 +161,6 @@ import javax.swing.filechooser.FileNameExtensionFilter
 internal fun SettingsScreen(
     settings: AppSettings,
     caveMode: Boolean = false,
-    caveCatalog: me.flamewall.maddookie.app.data.ProviderCatalog,
-    normalCatalog: me.flamewall.maddookie.app.data.ProviderCatalog,
     repository: AniListRepository,
     videoProviders: me.flamewall.maddookie.app.data.AnimeVideoProviders,
     discordState: DiscordPresenceState,
@@ -218,7 +227,7 @@ internal fun SettingsScreen(
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MaddookieColors.SettingsDivider))
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     SettingsHeader(
-                        title = if (query.isBlank()) page.title else "Search results",
+                        title = if (query.isBlank()) uiText(page.titleKey) else uiText(UiText.SEARCH_RESULTS),
                         subtitle = if (query.isBlank()) {
                             page.subtitle
                         } else {
@@ -226,6 +235,9 @@ internal fun SettingsScreen(
                         },
                     )
                     val settingsScrollState = rememberScrollState()
+                    LaunchedEffect(page, query.isBlank()) {
+                        settingsScrollState.scrollTo(0)
+                    }
                     val serverDrag = rememberServerPriorityDragState(settingsScrollState) { source, target ->
                         onSettingsChange { current ->
                             val rows = moveServerPriority(current.serverPriority, source, target)
@@ -259,7 +271,7 @@ internal fun SettingsScreen(
                                         onListen = { listeningForAction = it },
                                         shortcutMessage = shortcutMessage,
                                     )
-                                    SettingsPage.Cave -> CaveSettings(settings, caveCatalog, normalCatalog, onSettingsChange)
+                                    SettingsPage.Cave -> CaveSettings(settings, onSettingsChange)
                                     SettingsPage.Subtitles -> SubtitleSettings(settings, onSettingsChange)
                                     SettingsPage.Downloads -> DownloadSettings(
                                         settings = settings,
@@ -280,9 +292,11 @@ internal fun SettingsScreen(
                                     SettingsPage.Content -> ContentSettings(settings, onSettingsChange)
                                     SettingsPage.Appearance -> AppearanceSettings(settings, onSettingsChange)
                                     SettingsPage.Data -> DataSettings(settings, onSettingsChange, repository)
+                                    SettingsPage.Diagnostics -> DiagnosticsSettings(settings, onSettingsChange)
                                     SettingsPage.App -> AppSettingsPage(
                                         settings = settings,
                                         onSettingsChange = onSettingsChange,
+                                        currentVersion = currentVersion,
                                     )
                                     SettingsPage.About -> AboutSettings(currentVersion, settings)
                                 }
@@ -323,7 +337,7 @@ private enum class SettingsPage(
     val keywords: String,
 ) {
     Player("Player", "Playback, skipping, and how the player looks", Icons.Rounded.PlayCircle, "audio dubbed sub resume autoplay skip volume picture gpu hardware decoding performance"),
-    Cave("The Cave", "Cave appearance and sound", Icons.Rounded.VideoLibrary, "cave music"),
+    Cave("The Cave", "Cave appearance and sound", Icons.Rounded.MusicNote, "cave music"),
     Subtitles("Subtitles", "Captions, language, and text size", Icons.Rounded.Subtitles, "captions subtitles language text size"),
     Downloads("Downloads", "Where episodes are saved", Icons.Rounded.Download, "folder directory storage path"),
     Servers("Servers", "The video providers Maddookie plays through", Icons.Rounded.Dns, "providers streaming wasm servers extensions"),
@@ -332,8 +346,26 @@ private enum class SettingsPage(
     Content("Content", "Titles and what the app opens with", Icons.Rounded.VideoLibrary, "title language romaji english native"),
     Appearance("Appearance", "Theme and type", Icons.Rounded.Palette, "css theme colors palette font typeface editor"),
     Data("Data", "Backups, MyAnimeList files, and storage", Icons.Rounded.Storage, "buffer memory cache storage backup restore export import xml json"),
+    Diagnostics("Diagnostics", "Local logs and troubleshooting", Icons.Rounded.Info, "logs diagnostic troubleshooting debug support report"),
     App("App", "Updates and startup", Icons.Rounded.Apps, "updates version release startup intro splash"),
-    About("About", "Version and keyboard shortcuts", Icons.Rounded.Info, "app version metadata player providers credits shortcuts"),
+    About("About", "Version, keyboard shortcuts, and the people behind it", Icons.Rounded.Info, "app version metadata player providers credits links website discord shortcuts repository"),
+    ;
+
+    val titleKey: UiText get() = when (this) {
+        Player -> UiText.PLAYER
+        Cave -> UiText.CAVE
+        Subtitles -> UiText.SUBTITLES
+        Downloads -> UiText.DOWNLOADS
+        Servers -> UiText.SERVERS
+        Accounts -> UiText.ACCOUNTS
+        Notifications -> UiText.NOTIFICATIONS
+        Content -> UiText.CONTENT
+        Appearance -> UiText.APPEARANCE
+        Data -> UiText.DATA
+        Diagnostics -> UiText.DIAGNOSTICS
+        App -> UiText.APP
+        About -> UiText.ABOUT
+    }
 }
 
 private data class SettingSearchEntry(
@@ -343,6 +375,9 @@ private data class SettingSearchEntry(
 )
 
 private val settingSearchEntries = listOf(
+    SettingSearchEntry("Smart downloads", SettingsPage.App, "experimental automatic next episode download"),
+    SettingSearchEntry("Menu Ambience", SettingsPage.App, "experimental relaxing music background soundtrack"),
+    SettingSearchEntry("Interface language", SettingsPage.App, "experimental chinese english translation preview"),
     SettingSearchEntry("Playback version", SettingsPage.Player, "audio sub dubbed language track"),
     SettingSearchEntry("Resume where you left off", SettingsPage.Player, "continue progress resume"),
     SettingSearchEntry("Start playback in fullscreen", SettingsPage.Player, "fullscreen window border player"),
@@ -355,6 +390,12 @@ private val settingSearchEntries = listOf(
     SettingSearchEntry("Player volume", SettingsPage.Player, "audio sound volume"),
 SettingSearchEntry("Keyboard shortcuts", SettingsPage.Player, "keys binding rebind shortcuts pause seek volume fullscreen"),
     SettingSearchEntry("GPU acceleration", SettingsPage.Player, "hardware decoding gpu graphics card cpu decoder performance"),
+    SettingSearchEntry("Extended mpv buffering", SettingsPage.Player, "stream cache reconnect memory buffering"),
+    SettingSearchEntry("Screen fade transitions", SettingsPage.Appearance, "animation transitions cut instant gpu"),
+    SettingSearchEntry("Stable scroll keys", SettingsPage.Appearance, "list keys poster grid scrolling performance"),
+    SettingSearchEntry("Debounced search", SettingsPage.App, "search typing pause anilist debounce"),
+    SettingSearchEntry("Disk image cache", SettingsPage.Data, "poster artwork cache disk storage images"),
+    SettingSearchEntry("Diagnostic logging", SettingsPage.Diagnostics, "logs diagnostic troubleshooting debug support report"),
     SettingSearchEntry("Music", SettingsPage.Cave, "sound soundtrack"),
     SettingSearchEntry("Incognito", SettingsPage.Cave, "privacy history progress discord logs"),
     SettingSearchEntry("Show captions by default", SettingsPage.Subtitles, "captions subtitles text default"),
@@ -369,7 +410,8 @@ SettingSearchEntry("Keyboard shortcuts", SettingsPage.Player, "keys binding rebi
     SettingSearchEntry("Discord Application ID", SettingsPage.Accounts, "discord developer application id"),
     SettingSearchEntry("Title display language", SettingsPage.Content, "anime name title romaji english native"),
     SettingSearchEntry("High Refresh Rate UI", SettingsPage.Appearance, "120fps animation frame rate smooth refresh"),
-    SettingSearchEntry("Appearance theme", SettingsPage.Appearance, "default frosted glass liquid glass theme mode look preview"),
+    SettingSearchEntry("Appearance theme", SettingsPage.Appearance, "default frosted glass liquid glass christmas theme mode look preview"),
+    SettingSearchEntry("Effects", SettingsPage.Appearance, "snow snowfall disco rain cloud lantern bird insect leaves petals stars bubbles fireflies animation overlay"),
     SettingSearchEntry("Smooth scrolling", SettingsPage.Appearance, "scroll animation programmatic jump fling"),
     SettingSearchEntry("Scrollbar visibility", SettingsPage.Appearance, "scrollbar automatic always hidden rounded thumb"),
     SettingSearchEntry("Scroll animation duration", SettingsPage.Appearance, "scroll speed short normal long"),
@@ -384,8 +426,7 @@ SettingSearchEntry("Keyboard shortcuts", SettingsPage.Player, "keys binding rebi
     SettingSearchEntry("Import MyAnimeList XML", SettingsPage.Data, "mal import xml list"),
     SettingSearchEntry("Play startup intro", SettingsPage.App, "animation splash opening startup"),
     SettingSearchEntry("Minimize to System Tray", SettingsPage.App, "tray close window minimize background"),
-    SettingSearchEntry("Strict Filter", SettingsPage.Content, "ecchi 18+ adult filter block"),
-    SettingSearchEntry("About Maddookie", SettingsPage.About, "app version metadata player credits shortcuts"),
+    SettingSearchEntry("About Maddookie", SettingsPage.About, "app version metadata player credits links website discord shortcuts repository"),
 )
 
 @Composable
@@ -405,7 +446,7 @@ private fun SettingsSidebar(
             .padding(top = 18.dp),
     ) {
         Text(
-            "Settings",
+            uiText(UiText.SETTINGS),
             color = MaddookieColors.Foreground,
             fontSize = 20.sp,
             fontWeight = FontWeight.SemiBold,
@@ -443,7 +484,7 @@ private fun SettingsSidebar(
                     )
                     Spacer(Modifier.width(13.dp))
                     Text(
-                        entry.title,
+                        uiText(entry.titleKey),
                         color = if (selected) MaddookieColors.SettingsSelectedForeground else MaddookieColors.MutedForeground,
                         fontSize = 14.sp,
                         fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
@@ -468,7 +509,7 @@ private fun SidebarSearch(query: String, onQueryChange: (String) -> Unit) {
     ) {
         Icon(
             Icons.Rounded.Search,
-            contentDescription = "Search settings",
+            contentDescription = uiText(UiText.SEARCH_SETTINGS),
             tint = MaddookieColors.MutedForeground,
             modifier = Modifier.size(16.dp),
         )
@@ -483,7 +524,7 @@ private fun SidebarSearch(query: String, onQueryChange: (String) -> Unit) {
             decorationBox = { inner ->
                 Box {
                     if (query.isBlank()) {
-                        Text("Search settings", color = MaddookieColors.MutedForeground, fontSize = 13.sp)
+                        Text(uiText(UiText.SEARCH_SETTINGS), color = MaddookieColors.MutedForeground, fontSize = 13.sp)
                     }
                     inner()
                 }
@@ -522,7 +563,7 @@ private fun SearchResults(results: List<SettingSearchEntry>, onOpen: (SettingsPa
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(result.label, color = MaddookieColors.Foreground, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text(result.page.title, color = MaddookieColors.MutedForeground, fontSize = 12.sp)
+                Text(uiText(result.page.titleKey), color = MaddookieColors.MutedForeground, fontSize = 12.sp)
             }
             Icon(
                 Icons.Rounded.ChevronRight,
@@ -672,6 +713,12 @@ KeyboardShortcutsSection(
                 selected = settings.gpuAcceleration,
                 onSelect = { value -> onSettingsChange { it.copy(gpuAcceleration = value) } },
             )
+        }
+        SettingsRow(
+            "Extended mpv buffering",
+            "Use a larger stream cache and automatic reconnect. Turn off on low-memory machines.",
+        ) {
+            SettingsSwitch(settings.expMpvBuffering) { enabled -> onSettingsChange { it.copy(expMpvBuffering = enabled) } }
         }
     }
 }
@@ -1237,6 +1284,12 @@ private fun DownloadSettings(
     autoDetectRunning: Boolean,
     autoDetectStatus: String?,
 ) {
+    val scope = rememberCoroutineScope()
+    var recapSummary by remember { mutableStateOf(RecapStoreInstance.summary()) }
+    var recapMessage by remember { mutableStateOf<String?>(null) }
+    var clearingRecaps by remember { mutableStateOf(false) }
+    var ytDlpStatus by remember { mutableStateOf<String?>(null) }
+    var updatingYtDlp by remember { mutableStateOf(false) }
     val defaultDirectory = DirectMediaDownloader.defaultDownloadDirectory().toFile()
     val selectedDirectory = settings.downloadDirectory?.let(::File) ?: defaultDirectory
     SettingsRow(
@@ -1264,6 +1317,45 @@ private fun DownloadSettings(
         }
     }
     SettingsNote("Direct video URLs can be downloaded to this folder.")
+    SettingsRow(
+        "Generated recaps",
+        if (recapSummary.count == 0) "Recaps are saved under the download folder." else recapSummary.label(),
+    ) {
+        SettingsButton(
+            if (clearingRecaps) "Clearing…" else "Clear recaps",
+            enabled = !clearingRecaps && recapSummary.count > 0,
+        ) {
+            clearingRecaps = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) { RecapStoreInstance.clear() }
+                recapSummary = RecapStoreInstance.summary()
+                recapMessage = if (result.count == 0) "No generated recaps were found." else
+                    "Removed ${result.count} recap${if (result.count == 1) "" else "s"} (${result.bytes / (1024.0 * 1024.0)} MB)."
+                clearingRecaps = false
+            }
+        }
+    }
+    recapMessage?.let { message -> SettingsNote(message) }
+    SettingsRow(
+        "yt-dlp",
+        ytDlpStatus ?: "Used for YouTube recaps. Update it if search or playback stops working.",
+    ) {
+        SettingsButton(if (updatingYtDlp) "Updating…" else "Update yt-dlp", enabled = !updatingYtDlp) {
+            updatingYtDlp = true
+            ytDlpStatus = "Checking for the latest release…"
+            scope.launch {
+                ytDlpStatus = try {
+                    val file = YtDlp.update()
+                    val version = YtDlp.installedVersion()
+                    "Installed ${version ?: "yt-dlp"} at ${file.absolutePath}"
+                } catch (failure: Exception) {
+                    "Update failed: ${failure.message ?: "unknown error"}"
+                } finally {
+                    updatingYtDlp = false
+                }
+            }
+        }
+    }
     Spacer(Modifier.height(6.dp))
     AutoDetectSettings(
         settings = settings,
@@ -1520,25 +1612,8 @@ private fun AutoDetectRow(
 @Composable
 private fun CaveSettings(
     settings: AppSettings,
-    catalog: me.flamewall.maddookie.app.data.ProviderCatalog,
-    normalCatalog: me.flamewall.maddookie.app.data.ProviderCatalog,
     onSettingsChange: ((AppSettings) -> AppSettings) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    var providers by remember { mutableStateOf<List<me.flamewall.maddookie.app.data.ImportedProviderStatus>>(emptyList()) }
-    var normalProviders by remember { mutableStateOf<List<me.flamewall.maddookie.app.data.ImportedWasmProvider>>(emptyList()) }
-    var showNormalProviders by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    suspend fun refresh() {
-        try {
-            providers = catalog.importedWithStatus()
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            error = failure.message ?: "Couldn't read Cave providers."
-        }
-    }
-    LaunchedEffect(catalog) { refresh() }
     SettingsNote("Incognito is still being tested. It cannot hide your activity from websites or remove existing files and logs. With it off, your accounts and Discord can show Cave activity.")
     SettingsRow("Incognito", "Don't save watching progress, update your accounts, or show what you're watching on Discord. App logging pauses until restart.") {
         SettingsSwitch(settings.caveIncognito) { enabled -> onSettingsChange { it.copy(caveIncognito = enabled) } }
@@ -1547,63 +1622,7 @@ private fun CaveSettings(
         SettingsSwitch(settings.caveMusic) { enabled -> onSettingsChange { it.copy(caveMusic = enabled) } }
     }
     SettingsSection("Cave providers") {
-        SettingsNote("Only providers added here are used for Cave streams.")
-        error?.let { Text(it, color = MaddookieColors.Destructive, fontSize = 12.sp) }
-        if (providers.isEmpty()) SettingsNote("No Cave providers added.")
-        providers.forEach { status ->
-            val state = when (status.state) {
-                me.flamewall.maddookie.app.data.ImportedProviderState.Ready -> "Ready"
-                me.flamewall.maddookie.app.data.ImportedProviderState.Unsupported -> "Unsupported: ${status.reason.orEmpty()}"
-                me.flamewall.maddookie.app.data.ImportedProviderState.Invalid -> "Invalid: ${status.reason.orEmpty()}"
-            }
-            SettingsRow(status.module.name, state) {
-                SettingsButton("Remove") {
-                    scope.launch {
-                        error = null
-                        try { catalog.remove(status.module); refresh() }
-                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                        catch (failure: Exception) { error = failure.message ?: "Couldn't remove provider." }
-                    }
-                }
-            }
-        }
-        SettingsButton("Choose from your providers") {
-            scope.launch {
-                error = null
-                try {
-                    normalProviders = normalCatalog.imported()
-                    showNormalProviders = true
-                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                catch (failure: Exception) { error = failure.message ?: "Couldn't read your providers." }
-            }
-        }
-        if (showNormalProviders) {
-            if (normalProviders.isEmpty()) SettingsNote("No providers have been added to the main area.")
-            normalProviders.forEach { provider ->
-                val added = providers.any { it.module.sha256 == provider.sha256 }
-                SettingsRow(provider.name) {
-                    SettingsButton(if (added) "Added" else "Add to Cave", enabled = !added) {
-                        scope.launch {
-                            error = null
-                            try { catalog.import(provider.path); refresh() }
-                            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                            catch (failure: Exception) { error = failure.message ?: "Couldn't add provider." }
-                        }
-                    }
-                }
-            }
-        }
-        SettingsButton("Add providers from files") {
-            val selected = chooseProviderFiles()
-            if (selected.isNotEmpty()) {
-                scope.launch {
-                    error = null
-                    val failures = importProviderFiles(selected, catalog)
-                    refresh()
-                    error = (failures + listOfNotNull(error)).takeIf { it.isNotEmpty() }?.joinToString("\n")
-                }
-            }
-        }
+        SettingsNote("Cave uses the same provider modules as the rest of the app, so anything that plays outside the Cave plays here too. Leave the Cave to add or remove modules on the Providers page.")
     }
     SettingsSection("Cave servers") {
         SettingsNote("Servers appear when you open episodes. Move your favourites to the top, or turn off any you don't want to use.")
@@ -1611,7 +1630,7 @@ private fun CaveSettings(
         settings.caveServerPriority.forEachIndexed { index, item ->
             val activeIndex = settings.caveServerPriority.filter { it.enabled }.indexOf(item)
             val rank = if (!item.enabled) "Disabled" else listOf("Primary", "Secondary", "Tertiary").getOrNull(activeIndex) ?: "Active"
-            SettingsRow("${item.provider} / ${item.server}", rank) {
+            SettingsRow("${item.provider} / ${item.server}", "$rank · ${serverAudioSummary(item)}") {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     SettingsSwitch(item.enabled) { enabled ->
                         onSettingsChange { current -> current.copy(caveServerPriority = current.caveServerPriority.map { if (it.provider == item.provider && it.server == item.server) it.copy(enabled = enabled) else it }) }
@@ -1638,6 +1657,17 @@ private fun CaveSettings(
     }
 }
 
+private fun serverAudioSummary(preference: ServerPreference): String {
+    val audio = when {
+        "sub" in preference.audioKinds && "dub" in preference.audioKinds -> "Sub + Dub"
+        "dub" in preference.audioKinds -> "Dub"
+        "sub" in preference.audioKinds -> "Sub"
+        else -> return "Audio not discovered yet"
+    }
+    val languages = preference.languages.sorted().joinToString(", ").ifBlank { "language unknown" }
+    return "$audio · $languages"
+}
+
 @Composable
 private fun ServerSettings(
     settings: AppSettings,
@@ -1658,7 +1688,7 @@ private fun ServerSettings(
                 var found = 0
                 for ((id, mal, title) in samples) {
                     for (dub in listOf(false, true)) {
-                        found += providers.sources(id, mal, listOf(title), 1.0, dub).size
+                        found += providers.sources(id, mal, listOf(title), 1.0, dub, adult = false).size
                     }
                 }
                 discoveryMessage = if (found == 0) "No servers were found. Check your connection and try again, or open an episode to discover its servers." else "Discovery complete. More servers may appear as you open episodes."
@@ -1671,10 +1701,12 @@ private fun ServerSettings(
             }
         }
     }
-    LaunchedEffect(Unit) { if (settings.serverPriority.isEmpty()) discover() }
+    LaunchedEffect(Unit) {
+        if (settings.serverPriority.isEmpty() || settings.serverPriority.all { it.audioKinds.isEmpty() }) discover()
+    }
     SettingsSection("Server Priority") {
         SettingsNote("Drag the handle to set the order; hold near the top or bottom to scroll. The first three active servers are primary, secondary and tertiary; other active servers follow. Click a server to enable or disable it for playback and downloads.")
-        SettingsNote("Servers depend on the episode. Discovery samples a few shows and adds other servers as you open episodes; the list cannot guarantee every server. Disabling a server does not stop a stream already playing.")
+        SettingsNote("Servers depend on the episode. Discovery samples a few shows and adds other servers as you open episodes; the list cannot guarantee every server. Audio and language labels fill in from discovered streams, so run Discover servers to refresh them. Disabling a server does not stop a stream already playing.")
         SettingsButton(if (discovering) "Discovering..." else "Discover servers", enabled = !discovering) { discover() }
         discoveryMessage?.let { SettingsNote(it) }
         Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
@@ -1696,14 +1728,18 @@ private fun ServerSettings(
                             } else current
                         }
                     }
-                    Row(serverPriorityRowModifier(dragState, serverKey).fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(serverPriorityRowModifier(dragState, serverKey).fillMaxWidth().height(62.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("☰", color = MaddookieColors.MutedForeground, modifier = Modifier.serverPriorityHandle(dragState, serverKey).padding(8.dp))
                         Row(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
                             .background(if (item.enabled) MaddookieColors.SettingsControl else MaddookieColors.Background)
                             .border(1.dp, MaddookieColors.SettingsControlBorder, RoundedCornerShape(8.dp))
                             .clickable { onSettingsChange { current -> current.copy(serverPriority = current.serverPriority.map { if (it.provider == item.provider && it.server == item.server) it.copy(enabled = !it.enabled) else it }) } }
-                            .padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("${item.provider} / ${item.server}", color = if (item.enabled) MaddookieColors.Foreground else MaddookieColors.MutedForeground, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            .padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("${item.provider} / ${item.server}", color = if (item.enabled) MaddookieColors.Foreground else MaddookieColors.MutedForeground, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(serverAudioSummary(item), color = MaddookieColors.MutedForeground, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Spacer(Modifier.width(8.dp))
                             Text(rank, color = if (item.enabled) MaddookieColors.Primary else MaddookieColors.MutedForeground, fontSize = 12.sp)
                         }
                         SettingsButton("↑") { move(-1) }
@@ -1717,72 +1753,12 @@ private fun ServerSettings(
 }
 
 @Composable
-private fun DiscordOAuthSection() {
-    val state by DiscordOAuth.state.collectAsState()
-    val scope = rememberCoroutineScope()
-    var error by remember { mutableStateOf<String?>(null) }
-    val connecting = state.status == DiscordOAuthStatus.CONNECTING
-
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(MaddookieColors.Card).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Rounded.Link, contentDescription = null, tint = MaddookieColors.Primary)
-            Column(Modifier.weight(1f)) {
-                Text("Discord account", color = MaddookieColors.Foreground, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    state.user?.displayName?.let { "Connected as $it" } ?: "Sign in with Discord (OAuth2) to link your account.",
-                    color = MaddookieColors.MutedForeground,
-                    fontSize = 12.sp,
-                )
-            }
-            if (state.user != null) {
-                TextButton(onClick = { DiscordOAuth.disconnect() }) { Text("Disconnect") }
-            }
-        }
-        if (state.user != null) {
-            state.user?.avatarUrl?.let { url ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Avatar:", color = MaddookieColors.MutedForeground, fontSize = 11.sp)
-                    Text(url, color = MaddookieColors.MutedForeground, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                }
-            }
-            Text("User ID: ${state.user?.id}", color = MaddookieColors.MutedForeground, fontSize = 11.sp)
-        } else {
-            Button(
-                onClick = {
-                    scope.launch {
-                        error = null
-                        try {
-                            DiscordOAuth.signIn()
-                        } catch (e: Throwable) {
-                            error = e.message ?: "Discord sign-in failed."
-                        }
-                    }
-                },
-                enabled = !connecting,
-            ) {
-                if (connecting) CircularProgressIndicator(Modifier.width(16.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Rounded.Link, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Sign in with Discord")
-            }
-        }
-        state.message?.let { Text(it, color = MaddookieColors.MutedForeground, fontSize = 12.sp) }
-        error?.let { Text(it, color = MaddookieColors.Destructive, fontSize = 12.sp) }
-    }
-}
-
-@Composable
 private fun AccountSettings(
     settings: AppSettings,
     discordState: DiscordPresenceState,
     onSettingsChange: ((AppSettings) -> AppSettings) -> Unit,
     onDiscordConnect: () -> Unit,
 ) {
-    val oauthState by DiscordOAuth.state.collectAsState()
     SettingsRow(
         "Discord Rich Presence",
         "Show \"Watching Maddookie\" with an elapsed timer, or the anime open in the player, on your Discord profile.",
@@ -1798,11 +1774,11 @@ private fun AccountSettings(
         modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
     )
     DiscordProfilePreview(
-        displayName = oauthState.user?.displayName ?: discordState.accountName ?: "flamewall",
-        username = oauthState.user?.username ?: discordState.username ?: "flamewall",
-        avatarUrl = oauthState.user?.avatarUrl ?: discordState.avatarUrl,
+        displayName = discordState.accountName ?: "flamewall",
+        username = discordState.username ?: "flamewall",
+        avatarUrl = discordState.avatarUrl,
         activityDetails = "On S01E11",
-        activityArtworkUrl = null,
+        activityArtworkUrl = MADDOOKIE_ICON_URL,
     )
     Spacer(Modifier.height(12.dp))
     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
@@ -1812,7 +1788,6 @@ private fun AccountSettings(
             onConnect = onDiscordConnect,
         )
     }
-    DiscordOAuthSection()
     SettingsRow(
         "Tracking provider",
         "Which linked account supplies the library, list edits and profile. Progress still goes to every linked account.",
@@ -1857,11 +1832,14 @@ private fun ContentSettings(settings: AppSettings, onSettingsChange: ((AppSettin
 }
 
 @Composable
-private fun AppearanceSettings(settings: AppSettings, onSettingsChange: ((AppSettings) -> AppSettings) -> Unit) {
+internal fun AppearanceSettings(
+    settings: AppSettings,
+    onSettingsChange: ((AppSettings) -> AppSettings) -> Unit,
+) {
     val themeMode = ThemeMode.fromStorage(settings.themeMode)
 
     SettingsSection("Theme") {
-        SettingsNote("Default keeps the classic look. Glass themes apply instantly and are remembered in your app settings.")
+        SettingsNote("Default keeps the original Maddookie look. Glass themes apply instantly and are remembered in your app settings.")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ThemeMode.entries.forEach { mode ->
                 ThemePreviewCard(
@@ -1872,9 +1850,9 @@ private fun AppearanceSettings(settings: AppSettings, onSettingsChange: ((AppSet
                 )
             }
         }
-    }
+        }
 
-    SettingsSection("Surface and motion") {
+        SettingsSection("Surface and motion") {
         SettingsRow(
             "High Refresh Rate UI",
             "Drives hover, reveal, scroll and loading motion from a 120 Hz frame clock. Only used on high-refresh displays.",
@@ -1900,6 +1878,22 @@ private fun AppearanceSettings(settings: AppSettings, onSettingsChange: ((AppSet
             }
         }
         SettingsRow(
+            "Screen fade transitions",
+            "Animate screen changes. Turn off for instant cuts and less GPU work.",
+        ) {
+            SettingsSwitch(settings.expFadeTransitions) { enabled ->
+                onSettingsChange { it.copy(expFadeTransitions = enabled) }
+            }
+        }
+        SettingsRow(
+            "Stable scroll keys",
+            "Reuse list items by anime id while scrolling for smoother poster grids.",
+        ) {
+            SettingsSwitch(settings.expHardwareScrolling) { enabled ->
+                onSettingsChange { it.copy(expHardwareScrolling = enabled) }
+            }
+        }
+        SettingsRow(
             "Scrollbar visibility",
             "When the rounded scrollbar appears on scrolling surfaces.",
         ) {
@@ -1921,7 +1915,7 @@ private fun AppearanceSettings(settings: AppSettings, onSettingsChange: ((AppSet
         }
     }
 
-    if (themeMode != ThemeMode.DEFAULT) {
+    if (themeMode == ThemeMode.FROSTED_GLASS || themeMode == ThemeMode.LIQUID_GLASS) {
         SettingsSection("Glass customization") {
             SettingsNote("Conservative adjustments keep legibility and performance intact. Themes with limited blur support fall back to tinted surfaces.")
             SettingsRow("Blur strength", "Strength of the backdrop blur on glass surfaces.") {
@@ -1994,7 +1988,23 @@ private fun AppearanceSettings(settings: AppSettings, onSettingsChange: ((AppSet
         ThemeEditor(
             css = settings.themeCss,
             onChange = { css -> onSettingsChange { it.copy(themeCss = css) } },
+            onEditStarted = { onSettingsChange { it } },
         )
+    }
+    SettingsSection("Effects") {
+        SettingsNote("Choose one overlay. Follow preset uses the effect included with the selected preset.")
+        SettingsRow("Effects", "Show decorative overlays such as snowfall. Reduced motion also disables these effects; music is unaffected.") {
+            SettingsSwitch(settings.visualEffectsEnabled) { enabled ->
+                onSettingsChange { it.copy(visualEffectsEnabled = enabled) }
+            }
+        }
+        SettingsRow("Appearance overlay", "Snow, rain, clouds, lanterns, birds, insects, leaves, petals, stars, bubbles and fireflies. The Effects switch and reduced motion can pause all overlays.") {
+            SettingsDropdown(
+                choices = AppearanceEffect.entries.map { it.name to it.label },
+                selected = settings.appearanceEffect.name,
+                onSelect = { value -> onSettingsChange { it.copy(appearanceEffect = AppearanceEffect.parse(value)) } },
+            )
+        }
     }
 }
 
@@ -2083,7 +2093,7 @@ private fun DataSettings(
     }
 
     fun backUp() {
-        val target = chooseDataFile("Save a Maddookie backup", save = true, suggested = AppBackup.fileName(), extension = ".json") ?: return
+        val target = chooseDataFile("Save an Maddookie backup", save = true, suggested = AppBackup.fileName(), extension = ".json") ?: return
         run("Backing up") {
             withContext(Dispatchers.IO) {
                 val document = transfer.createBackup(settings)
@@ -2094,11 +2104,11 @@ private fun DataSettings(
     }
 
     fun chooseBackup() {
-        val source = chooseDataFile("Choose a Maddookie backup", save = false) ?: return
+        val source = chooseDataFile("Choose an Maddookie backup", save = false) ?: return
         run("Reading") {
             withContext(Dispatchers.IO) {
                 if (java.nio.file.Files.size(source) > AppBackup.MAX_SOURCE_BYTES) {
-                    throw IllegalArgumentException("That file is too large to be a Maddookie backup.")
+                    throw IllegalArgumentException("That file is too large to be an Maddookie backup.")
                 }
                 pendingRestore = AppBackup.decode(java.nio.file.Files.readString(source))
             }
@@ -2211,6 +2221,14 @@ private fun DataSettings(
             )
         }
     }
+    SettingsSection("Storage") {
+        SettingsRow(
+            "Disk image cache",
+            "Keep downloaded posters on disk so they reappear instantly on the next launch.",
+        ) {
+            SettingsSwitch(settings.expImageCaching) { enabled -> onSettingsChange { it.copy(expImageCaching = enabled) } }
+        }
+    }
     SettingsNote("Downloads are stored in the download folder chosen on the Downloads page.")
 
     pendingRestore?.let { document ->
@@ -2267,11 +2285,15 @@ private fun chooseDataFile(
 private fun AppSettingsPage(
     settings: AppSettings,
     onSettingsChange: ((AppSettings) -> AppSettings) -> Unit,
+    currentVersion: String,
 ) {
+    SettingsSection("Version") {
+        SettingsNote("Installed version $currentVersion")
+    }
     SettingsSection("Startup") {
         SettingsRow(
             "Play startup intro",
-            "Show the Maddookie splash animation when the app opens.",
+            "Show the Maddookie animation when the app opens.",
         ) {
             SettingsSwitch(settings.playIntro) { enabled -> onSettingsChange { it.copy(playIntro = enabled) } }
         }
@@ -2282,6 +2304,14 @@ private fun AppSettingsPage(
             SettingsSwitch(settings.minimizeToTray) { enabled ->
                 onSettingsChange { it.copy(minimizeToTray = enabled) }
             }
+        }
+    }
+    SettingsSection("Search") {
+        SettingsRow(
+            "Debounced search",
+            "Wait for a pause in typing before asking AniList, instead of searching on every keystroke.",
+        ) {
+            SettingsSwitch(settings.expDebouncedSearch) { enabled -> onSettingsChange { it.copy(expDebouncedSearch = enabled) } }
         }
     }
 
@@ -2295,7 +2325,7 @@ private fun AppSettingsPage(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                "Experimental",
+                uiText(UiText.EXPERIMENTAL),
                 color = MaddookieColors.Destructive,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -2317,16 +2347,19 @@ private fun AppSettingsPage(
                 lineHeight = 17.sp,
             )
         }
+        SettingsRow(uiText(UiText.INTERFACE_LANGUAGE), uiText(UiText.LANGUAGE_DESCRIPTION)) {
+            SettingsDropdown(
+                choices = listOf(UiLanguage.ENGLISH.name to "English", UiLanguage.SIMPLIFIED_CHINESE.name to "简体中文"),
+                selected = settings.uiLanguage.name,
+                onSelect = { value -> onSettingsChange { it.copy(uiLanguage = UiLanguage.parse(value)) } },
+            )
+        }
+        if (englishOverrideEnabled()) SettingsNote(uiText(UiText.LANGUAGE_FORCED))
         ExperimentalRow(
-            title = "Debounced search",
-            description = "Wait for a pause in typing before asking AniList, instead of searching on every keystroke.",
-            checked = settings.expDebouncedSearch,
-        ) { enabled -> onSettingsChange { it.copy(expDebouncedSearch = enabled) } }
-        ExperimentalRow(
-            title = "Disk image cache",
-            description = "Keep downloaded posters on disk so they reappear instantly on the next launch.",
-            checked = settings.expImageCaching,
-        ) { enabled -> onSettingsChange { it.copy(expImageCaching = enabled) } }
+            title = "Menu Ambience",
+            description = "Play calming music in menus. Stops for video and Cave music; resumes after leaving video. Enables local diagnostic logging while active.",
+            checked = settings.expMenuAmbience,
+        ) { enabled -> onSettingsChange { it.copy(expMenuAmbience = enabled) } }
         ExperimentalRow(
             title = "Async fetching",
             description = "Keep the previous results on screen while the next request is loading.",
@@ -2343,26 +2376,6 @@ private fun AppSettingsPage(
             checked = settings.expInfiniteHome,
         ) { enabled -> onSettingsChange { it.copy(expInfiniteHome = enabled) } }
         ExperimentalRow(
-            title = "Screen fade transitions",
-            description = "Animate screen changes. Turn off for instant cuts and less GPU work.",
-            checked = settings.expFadeTransitions,
-        ) { enabled -> onSettingsChange { it.copy(expFadeTransitions = enabled) } }
-        ExperimentalRow(
-            title = "Stable scroll keys",
-            description = "Reuse list items by anime id while scrolling for smoother poster grids.",
-            checked = settings.expHardwareScrolling,
-        ) { enabled -> onSettingsChange { it.copy(expHardwareScrolling = enabled) } }
-        ExperimentalRow(
-            title = "Extended mpv buffering",
-            description = "Use a larger stream cache and automatic reconnect. Turn off on low-memory machines.",
-            checked = settings.expMpvBuffering,
-        ) { enabled -> onSettingsChange { it.copy(expMpvBuffering = enabled) } }
-        ExperimentalRow(
-            title = "Diagnostic logging",
-            description = "Record app, provider, server and Discord diagnostics for troubleshooting. Existing logs remain when turned off; review them for private information before sharing. JVM crash dumps may still be created.",
-            checked = settings.expDiagnosticLogging,
-        ) { enabled -> onSettingsChange { it.copy(expDiagnosticLogging = enabled) } }
-        ExperimentalRow(
             title = "Server Selection Availability",
             description = "When enabled, selecting an episode opens the server list. When off, it plays immediately using the best available server.",
             checked = settings.expServerSelectionAvailability,
@@ -2376,6 +2389,7 @@ private fun AppSettingsPage(
             title = "Fast 4K after smart downloads",
             description = "Off by default. Requires Smart downloads. Convert newly downloaded next episodes using Fast 4K, not AI. Uses extra GPU/CPU and disk space. Manual/existing downloads are unchanged; cancel existing conversions in Downloads.",
             checked = settings.expSmartDownloadsFast4K,
+            enabled = settings.expSmartDownloads,
         ) { enabled -> onSettingsChange { it.copy(expSmartDownloadsFast4K = enabled) } }
         if (settings.expSmartDownloads) {
             SettingsRow(
@@ -2402,19 +2416,82 @@ private fun ExperimentalRow(
     title: String,
     description: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
     SettingsRow(title, description) {
-        SettingsSwitch(checked, onChange)
+        SettingsSwitch(checked, enabled = enabled, onChange = onChange)
+    }
+}
+
+@Composable
+private fun DiagnosticsSettings(
+    settings: AppSettings,
+    onSettingsChange: ((AppSettings) -> AppSettings) -> Unit,
+) {
+    val requiredByExperiment = settings.diagnosticsLocked
+    SettingsSection("Diagnostics") {
+        SettingsRow(
+            "Diagnostic logging",
+            if (requiredByExperiment) {
+                "Diagnostics are required while experimental features are enabled. Disable all experimental features to change this setting."
+            } else {
+                "Record app, provider, server and Discord diagnostics for troubleshooting. Existing logs remain when turned off; review them for private information before sharing. JVM crash dumps may still be created."
+            },
+        ) {
+            SettingsSwitch(
+                checked = settings.effectiveDiagnosticsEnabled,
+                enabled = !requiredByExperiment,
+            ) { enabled ->
+                onSettingsChange { it.copy(diagnosticsEnabled = enabled) }
+            }
+        }
+        SettingsNote(
+            "Diagnostic logs stay on this device. Maddookie does not upload them automatically. " +
+                "Review logs before sharing; tokens, authorization headers and credentials are not written to the diagnostic files.",
+        )
+        if (requiredByExperiment) {
+            SettingsNote(
+                "Turn off every opt-in experimental feature under App > Experimental to unlock this setting again. " +
+                    "Your saved preference is restored when the last experimental feature is disabled.",
+            )
+        }
+        if (me.flamewall.maddookie.app.data.DiagnosticLogging.suppressedForSession) {
+            SettingsNote(
+                "Diagnostic logging is paused for this session after using Cave incognito. Restart Maddookie to resume diagnostics.",
+            )
+        }
     }
 }
 
 @Composable
 private fun AboutSettings(currentVersion: String, settings: AppSettings) {
+    val uriHandler = LocalUriHandler.current
+    var linkError by remember { mutableStateOf(false) }
+
+    fun openLink(uri: String) {
+        try {
+            uriHandler.openUri(uri)
+            linkError = false
+        } catch (_: Exception) {
+            linkError = true
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AboutCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BrandMark(size = 54.dp, modifier = Modifier.clip(RoundedCornerShape(10.dp)))
+                Box(
+                    Modifier.size(54.dp).clip(CircleShape).background(MaddookieColors.Primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.PlayCircle,
+                        contentDescription = null,
+                        tint = MaddookieColors.PrimaryForeground,
+                        modifier = Modifier.size(38.dp),
+                    )
+                }
                 Column(
                     Modifier.padding(start = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -2422,6 +2499,13 @@ private fun AboutSettings(currentVersion: String, settings: AppSettings) {
                     Text("Maddookie", color = MaddookieColors.Foreground, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                     Text("Version $currentVersion", color = MaddookieColors.MutedForeground, fontSize = 13.sp)
                 }
+            }
+
+            AboutLinkRow("W", "Website", "maddookie.cc") {
+                openLink("https://maddookie.cc")
+            }
+            AboutLinkRow("D", "Discord server", "Community, support, and release news") {
+                openLink("https://discord.gg/C3EUYzdfZZ")
             }
 
             Text(
@@ -2442,6 +2526,32 @@ private fun AboutSettings(currentVersion: String, settings: AppSettings) {
                     color = MaddookieColors.Foreground,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Row(
+                Modifier.clip(RoundedCornerShape(8.dp))
+                    .clickable { openLink("https://github.com/maddookiecommunity/kotlindesktop") }
+                    .padding(vertical = 3.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Rounded.Star,
+                    contentDescription = null,
+                    tint = MaddookieColors.MutedForeground,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    "  Star the repo",
+                    color = MaddookieColors.MutedForeground,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            if (linkError) {
+                Text(
+                    "Couldn't open that link. Please try again or open it in your browser.",
+                    color = MaddookieColors.Destructive,
+                    fontSize = 12.sp,
                 )
             }
         }
@@ -2482,6 +2592,45 @@ private fun AboutCard(content: @Composable ColumnScope.() -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
         content = content,
     )
+}
+
+@Composable
+private fun AboutLinkRow(
+    badge: String,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(shape)
+            .background(MaddookieColors.Background)
+            .border(1.dp, MaddookieColors.Border, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(32.dp).clip(CircleShape).background(MaddookieColors.Primary),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(badge, color = MaddookieColors.PrimaryForeground, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        Column(
+            Modifier.weight(1f).padding(start = 10.dp, end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(title, color = MaddookieColors.Foreground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = MaddookieColors.MutedForeground, fontSize = 12.sp, lineHeight = 17.sp)
+        }
+        Icon(
+            Icons.Rounded.Link,
+            contentDescription = "Open $title",
+            tint = MaddookieColors.MutedForeground,
+            modifier = Modifier.size(17.dp),
+        )
+    }
 }
 
 @Composable
@@ -2598,19 +2747,31 @@ private fun SettingsSegmented(
 }
 
 @Composable
-private fun SettingsSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SettingsSwitch(checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Box(
         Modifier.width(34.dp)
             .height(20.dp)
             .clip(CircleShape)
-            .background(if (checked) MaddookieColors.SettingsControlActive else MaddookieColors.SettingsSwitchTrack)
-            .clickable { onChange(!checked) },
+            .background(
+                if (checked) {
+                    MaddookieColors.SettingsControlActive.copy(alpha = if (enabled) 1f else 0.55f)
+                } else {
+                    MaddookieColors.SettingsSwitchTrack.copy(alpha = if (enabled) 1f else 0.55f)
+                },
+            )
+            .clickable(enabled = enabled) { onChange(!checked) },
     ) {
         Box(
             Modifier.offset(x = if (checked) 16.dp else 2.dp, y = 2.dp)
                 .size(16.dp)
                 .clip(CircleShape)
-                .background(if (checked) MaddookieColors.SettingsControlActiveForeground else MaddookieColors.SettingsSwitchKnob),
+                .background(
+                    if (checked) {
+                        MaddookieColors.SettingsControlActiveForeground.copy(alpha = if (enabled) 1f else 0.65f)
+                    } else {
+                        MaddookieColors.SettingsSwitchKnob.copy(alpha = if (enabled) 1f else 0.65f)
+                    },
+                ),
         )
     }
 }

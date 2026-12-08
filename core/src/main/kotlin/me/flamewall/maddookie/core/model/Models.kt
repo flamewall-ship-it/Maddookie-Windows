@@ -24,6 +24,7 @@ data class AnimeCard(
     val nextAiring: NextAiring? = null,
     val isAdult: Boolean = false,
     val aliases: List<String> = emptyList(),
+    val studios: List<String> = emptyList(),
 )
 
 data class AnimeDetail(
@@ -372,6 +373,10 @@ data class NotificationsPage(
     val anilist: Boolean = false,
     val notices: List<Notice> = emptyList(),
 )
+
+data class Update(val version: String, val changelog: String, val url: String, val sizeBytes: Long, val sha256: String, val publishedAt: Long = 0L)
+
+data class UpdateStatus(val current: String, val update: Update? = null)
 
 data class MalUser(val id: Long, val name: String, val picture: String? = null)
 

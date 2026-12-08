@@ -36,7 +36,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -49,7 +49,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.AlertDialog
@@ -100,6 +100,8 @@ import me.flamewall.maddookie.app.data.AppSettings
 import me.flamewall.maddookie.app.data.AutoDetectResult
 import me.flamewall.maddookie.app.data.DetectedFolder
 import me.flamewall.maddookie.app.data.LocalEpisode
+import me.flamewall.maddookie.app.data.entryKey
+import me.flamewall.maddookie.app.data.isManagedDownloadPath
 import me.flamewall.maddookie.app.data.PortableImportResult
 import me.flamewall.maddookie.app.data.ContinueStoreInstance
 import me.flamewall.maddookie.app.data.DownloadJob
@@ -249,7 +251,7 @@ fun DownloadsScreen(
     fun selectPortableLibrary() {
         val parent = java.awt.Frame()
         parent.isVisible = false
-        val chooser = java.awt.FileDialog(parent, "Import a Maddookie portable library", java.awt.FileDialog.LOAD)
+        val chooser = java.awt.FileDialog(parent, "Import an Maddookie portable library", java.awt.FileDialog.LOAD)
         chooser.isVisible = true
         val selectedFile = chooser.file?.let { java.io.File(chooser.directory, it) }
         parent.dispose()
@@ -370,11 +372,13 @@ fun DownloadsScreen(
                         try {
                             withContext(Dispatchers.IO) {
                                 localEpisodes.forEach { episode ->
-                                    Files.deleteIfExists(episode.path)
+                                    if (isManagedDownloadPath(episode.path, configuredMediaRoot)) {
+                                        Files.deleteIfExists(episode.path)
+                                    }
                                     repository.removeLocalEpisode(episode)
                                 }
                             }
-                            message = "Deleted ${localEpisodes.size} downloaded episode${if (localEpisodes.size == 1) "" else "s"}."
+                            message = "Removed ${localEpisodes.size} episode${if (localEpisodes.size == 1) "" else "s"} from the library."
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Exception) {
@@ -400,7 +404,29 @@ fun DownloadsScreen(
                 episodes = episodes,
                 initialTab = if (episodes.any { it.anime.id == selectedDownloadAnime?.id }) "library" else "queue",
                 onPlay = onPlay,
-                onRemove = repository::removeLocalEpisode,
+                onRemove = { episode ->
+                    // Removing an episode must delete the file as well as the index row, or the
+                    // next discovery pass would immediately bring the card back.
+                    scope.launch {
+                        try {
+                            val managed = isManagedDownloadPath(episode.path, configuredMediaRoot)
+                            withContext(Dispatchers.IO) {
+                                if (managed) Files.deleteIfExists(episode.path)
+                                repository.removeLocalEpisode(episode)
+                            }
+                            message = if (managed) {
+                                "Deleted episode ${episode.episode.episodeLabel()}."
+                            } else {
+                                "Removed episode ${episode.episode.episodeLabel()} from the library; the original file was kept."
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            error = failure.message?.takeIf(String::isNotBlank)
+                                ?: "Couldn't delete this downloaded episode."
+                        }
+                    }
+                },
                 onOpen = onOpen,
                 selectedAnime = selectedDownloadAnime,
                 onSelectAnime = { selectedDownloadAnime = it },
@@ -988,7 +1014,7 @@ private fun buildDownloadsHomeItems(
     val items = linkedMapOf<String, DownloadsListItem>()
     episodes.forEach { entry ->
         val anime = entry.anime
-        val key = downloadEpisodeKey(entry)
+        val key = entryKey(entry)
         items[key] = DownloadsListItem(
             key = key,
             title = anime.title,
@@ -1005,7 +1031,7 @@ private fun buildDownloadsHomeItems(
     }
     jobs.forEach { job ->
         val local = job.localEpisode
-        val key = local?.let(::downloadEpisodeKey) ?: "job:${job.id}"
+        val key = local?.let(::entryKey) ?: "job:${job.id}"
         val existing = items[key]
         val title = local?.anime?.title ?: job.anime?.title ?: existing?.anime?.title ?: job.title
         val matchingSeries = items.values.firstOrNull { it.title.trim().equals(title.trim(), ignoreCase = true) }
@@ -1308,7 +1334,7 @@ private fun EpisodeList(
     val selectedEpisodes = remember(episodes, selectedAnime) {
         selectedAnime?.let { anime ->
             episodes.filter { it.anime.id == anime.id }
-                .distinctBy { "${it.anime.id}|${it.episode}|${it.audio}" }
+                .distinctBy(::entryKey)
                 .sortedWith(compareBy({ it.episode }, { it.audio }))
         } ?: emptyList()
     }
@@ -1398,7 +1424,7 @@ private fun EpisodeList(
                 colors = ButtonDefaults.textButtonColors(contentColor = DownloadMuted),
                 modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp),
             ) {
-                Icon(Icons.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(7.dp))
                 Text("Downloads", fontSize = 13.sp)
             }
@@ -1590,7 +1616,7 @@ private fun EpisodeList(
                         onClick = { gridLayout = false },
                         modifier = Modifier.size(34.dp).clip(RoundedCornerShape(7.dp)).background(if (!gridLayout) DownloadOutline else Color.Transparent),
                     ) {
-                        Icon(Icons.Rounded.ViewList, contentDescription = "List view", tint = if (!gridLayout) DownloadText else DownloadMuted, modifier = Modifier.size(17.dp))
+                        Icon(Icons.AutoMirrored.Rounded.ViewList, contentDescription = "List view", tint = if (!gridLayout) DownloadText else DownloadMuted, modifier = Modifier.size(17.dp))
                     }
                     IconButton(
                         onClick = { gridLayout = true },
@@ -1610,7 +1636,7 @@ private fun EpisodeList(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(selectedEpisodes, key = { it.path.toString() }) { entry ->
+                    items(selectedEpisodes, key = { entryKey(it) }) { entry ->
                         DownloadEpisodeGridCard(
                             entry = entry,
                             coverUrl = selectedCover?.toUri()?.toString() ?: anime.cover,
@@ -1632,7 +1658,7 @@ private fun EpisodeList(
                     contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    items(selectedEpisodes, key = { it.path.toString() }) { entry ->
+                    items(selectedEpisodes, key = { entryKey(it) }) { entry ->
                         DownloadEpisodeRow(
                             entry = entry,
                             coverUrl = selectedCover?.toUri()?.toString() ?: anime.cover,
@@ -1998,7 +2024,7 @@ private fun Double.episodeLabel(): String = if (this % 1.0 == 0.0) toInt().toStr
 
 private fun chooseCoverFile(): Path? {
     val chooser = JFileChooser().apply {
-        dialogTitle = "Choose a Maddookie series cover"
+        dialogTitle = "Choose an Maddookie series cover"
         fileSelectionMode = JFileChooser.FILES_ONLY
         fileFilter = FileNameExtensionFilter("Image files (*.jpg, *.jpeg, *.png, *.webp, *.gif, *.bmp)", "jpg", "jpeg", "png", "webp", "gif", "bmp")
     }

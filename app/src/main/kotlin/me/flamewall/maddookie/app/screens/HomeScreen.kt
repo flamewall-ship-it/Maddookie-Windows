@@ -64,8 +64,12 @@ import androidx.compose.ui.window.DialogProperties
 import me.flamewall.maddookie.app.data.AniListRepository
 import me.flamewall.maddookie.app.data.AppSettings
 import me.flamewall.maddookie.app.data.AniListListStatus
+import me.flamewall.maddookie.app.data.ContinueEntry
+import me.flamewall.maddookie.app.data.ContinueStore
 import me.flamewall.maddookie.app.data.ContinueStoreInstance
 import me.flamewall.maddookie.app.data.HomeSection
+import me.flamewall.maddookie.app.data.LocalLibraryStore
+import me.flamewall.maddookie.app.data.TrackingAccount
 import me.flamewall.maddookie.app.data.isUpscaled
 import me.flamewall.maddookie.app.ui.MaddookieColors
 import me.flamewall.maddookie.app.ui.AnimePosterCard
@@ -80,10 +84,25 @@ import me.flamewall.maddookie.app.ui.PageScrollbar
 import me.flamewall.maddookie.app.ui.PosterSkeleton
 import me.flamewall.maddookie.app.ui.Shimmer
 import me.flamewall.maddookie.app.ui.loadState
+import me.flamewall.maddookie.app.ui.UiText
+import me.flamewall.maddookie.app.ui.homeSectionKey
+import me.flamewall.maddookie.app.ui.uiText
 import me.flamewall.maddookie.core.model.AnimeCard
 import me.flamewall.maddookie.core.model.AnimeDetail
 import me.flamewall.maddookie.core.model.Home
 import me.flamewall.maddookie.core.model.HomeCategory
+import me.flamewall.maddookie.app.ui.HomeCarousel
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+
 
 @Composable
 fun HomeScreen(
@@ -91,11 +110,11 @@ fun HomeScreen(
     settings: AppSettings,
     onSettingsChange: ((AppSettings) -> AppSettings) -> Unit,
     onOpen: (Long) -> Unit,
-    onContinue: (me.flamewall.maddookie.app.data.ContinueEntry) -> Unit = { entry -> onOpen(entry.anime.id) },
+    onContinue: (ContinueEntry) -> Unit = { entry -> onOpen(entry.anime.id) },
     onContentReady: () -> Unit = {},
     caveMode: Boolean = false,
-    continueStore: me.flamewall.maddookie.app.data.ContinueStore = ContinueStoreInstance,
-    caveLibrary: me.flamewall.maddookie.app.data.LocalLibraryStore? = null,
+    continueStore: ContinueStore = ContinueStoreInstance,
+    caveLibrary: LocalLibraryStore? = null,
 ) {
     var attempt by remember { mutableStateOf(0) }
     var state by remember(repository) {
@@ -132,10 +151,10 @@ private fun HomeContent(
     settings: AppSettings,
     onSettingsChange: ((AppSettings) -> AppSettings) -> Unit,
     onOpen: (Long) -> Unit,
-    onContinue: (me.flamewall.maddookie.app.data.ContinueEntry) -> Unit,
+    onContinue: (ContinueEntry) -> Unit,
     caveMode: Boolean,
-    continueStore: me.flamewall.maddookie.app.data.ContinueStore,
-    caveLibrary: me.flamewall.maddookie.app.data.LocalLibraryStore?,
+    continueStore: ContinueStore,
+    caveLibrary: LocalLibraryStore?,
 ) {
     val storedEntries by continueStore.entries.collectAsState()
     val continueEntries = if (caveMode && settings.caveIncognito) emptyList() else storedEntries.filter {
@@ -151,7 +170,7 @@ private fun HomeContent(
     val upscaledIds = remember(localEpisodes, caveMode) {
         if (caveMode) emptySet() else localEpisodes.filter { it.isUpscaled() }.mapTo(mutableSetOf()) { it.anime.id }
     }
-    val aniListEntries by me.flamewall.maddookie.app.data.TrackingAccount.entries.collectAsState()
+    val aniListEntries by TrackingAccount.entries.collectAsState()
     LaunchedEffect(aniListEntries, caveMode) {
         if (!caveMode) aniListEntries.filter { it.status == AniListListStatus.CURRENT && !it.anime.isAdult }.forEach { entry ->
             continueStore.upsertFromAniList(entry.anime, entry.progress)
@@ -213,7 +232,7 @@ private fun HomeContent(
                 when (section) {
                     HomeSection.CONTINUE_WATCHING -> if (continueEntries.isNotEmpty()) {
                         item(key = section.name) {
-                            LocalHomeRow(section.label, continueEntries, { "${it.anime.id}-${it.updatedAt}" }, settings.expInfiniteHome, section, drag) { entry ->
+                            LocalHomeRow(uiText(homeSectionKey(section)), continueEntries, { "${it.anime.id}-${it.updatedAt}" }, settings.expInfiniteHome, section, drag) { entry ->
                                 ContinueCard(
                                     entry = entry,
                                     onResume = { e -> onContinue(e) },
@@ -229,7 +248,7 @@ private fun HomeContent(
                     HomeSection.BECAUSE_YOU_WATCHED -> if (becauseSeed != null && becauseItems.isNotEmpty()) {
                         item(key = section.name) {
                             HomeCategoryRow(
-                                title = "Because you watched ${becauseSeed!!.title}", initial = becauseItems,
+                                title = uiText(UiText.BECAUSE_YOU_WATCHED_TITLE, becauseSeed!!.title), initial = becauseItems,
                                 category = HomeCategory.RECOMMENDED, repository = repository,
                                 infinite = settings.expInfiniteHome, upscaledIds = upscaledIds,
                                 onOpen = onOpen, section = section, drag = drag, seedId = becauseSeed!!.id,
@@ -247,7 +266,7 @@ private fun HomeContent(
                     HomeSection.COMING_SOON -> addHomeRow(section, HomeCategory.UPCOMING, home.upcoming, repository, settings.expInfiniteHome, onOpen, upscaledIds, drag)
                     HomeSection.MY_LIBRARY -> if (libraryEntries.isNotEmpty()) {
                         item(key = section.name) {
-                            LocalHomeRow(section.label, libraryEntries, { it.id }, settings.expInfiniteHome, section, drag) { anime ->
+                            LocalHomeRow(uiText(homeSectionKey(section)), libraryEntries, { it.id }, settings.expInfiniteHome, section, drag) { anime ->
                                 AnimePosterCard(anime = anime, onClick = { onOpen(anime.id) }, upscaled = anime.id in upscaledIds)
                             }
                             Spacer(Modifier.height(38.dp))
@@ -268,7 +287,7 @@ private fun HomeContent(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Arrange Home", fontSize = 13.sp)
+                        Text(uiText(UiText.ARRANGE_HOME), fontSize = 13.sp)
                     }
                 }
             }
@@ -328,7 +347,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.addHomeRow(
     onVisible: (AnimeCard) -> Unit = {},
 ) {
     item(key = section.name) {
-        HomeCategoryRow(section.label, items, category, repository, infinite, upscaledIds, onOpen, section, drag, onVisible)
+        HomeCategoryRow(uiText(homeSectionKey(section)), items, category, repository, infinite, upscaledIds, onOpen, section, drag, onVisible)
         Spacer(Modifier.height(38.dp))
     }
 }
@@ -365,7 +384,7 @@ private fun HomeArrangementDialog(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Arrange Home",
+                        uiText(UiText.ARRANGE_HOME),
                         Modifier.weight(1f),
                         color = MaddookieColors.Foreground,
                         fontSize = 17.sp,
@@ -374,14 +393,14 @@ private fun HomeArrangementDialog(
                     IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
                         Icon(
                             Icons.Rounded.Close,
-                            contentDescription = "Close",
+                            contentDescription = uiText(UiText.CLOSE),
                             tint = MaddookieColors.MutedForeground,
                             modifier = Modifier.size(18.dp),
                         )
                     }
                 }
                 Text(
-                    "Rows with nothing in them are skipped either way.",
+                    uiText(UiText.EMPTY_ROWS),
                     color = MaddookieColors.MutedForeground,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(bottom = 10.dp),
@@ -400,7 +419,7 @@ private fun HomeArrangementDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                section.label,
+                                uiText(homeSectionKey(section)),
                                 Modifier.weight(1f),
                                 color = MaddookieColors.Foreground,
                                 fontSize = 13.sp,
@@ -417,7 +436,7 @@ private fun HomeArrangementDialog(
                             ) {
                                 Icon(
                                     Icons.Rounded.ArrowUpward,
-                                    contentDescription = "Move ${section.label} up",
+                                    contentDescription = uiText(UiText.MOVE_UP, uiText(homeSectionKey(section))),
                                     tint = if (index > 0) MaddookieColors.Foreground else MaddookieColors.MutedForeground.copy(alpha = 0.4f),
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -433,7 +452,7 @@ private fun HomeArrangementDialog(
                             ) {
                                 Icon(
                                     Icons.Rounded.ArrowDownward,
-                                    contentDescription = "Move ${section.label} down",
+                                    contentDescription = uiText(UiText.MOVE_DOWN, uiText(homeSectionKey(section))),
                                     tint = if (index < draftOrder.lastIndex) MaddookieColors.Foreground else MaddookieColors.MutedForeground.copy(alpha = 0.4f),
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -460,11 +479,11 @@ private fun HomeArrangementDialog(
                             hidden = emptySet()
                         },
                     ) {
-                        Text("Reset", color = MaddookieColors.Foreground)
+                        Text(uiText(UiText.RESET), color = MaddookieColors.Foreground)
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(onClick = { onApply(draftOrder, hidden) }) {
-                        Text("Done")
+                        Text(uiText(UiText.DONE))
                     }
                 }
             }

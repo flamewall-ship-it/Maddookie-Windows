@@ -29,7 +29,7 @@ class AppSettingsTest {
     }
 
     @Test
-    fun caveMusicDefaultsOnAndPersistsIndependently() {
+    fun caveMusicAndDiscoDefaultOnAndPersistIndependently() {
         val root = Files.createTempDirectory("Maddookie-settings-cave")
         try {
             val file = root.resolve("settings.properties").toFile()
@@ -45,6 +45,21 @@ class AppSettingsTest {
             restored = AppSettingsStore(file).settings.value
             assertFalse(restored.caveMusic)
             assertFalse(restored.caveIncognito)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun discoAndStrictFilterDefaultAndPersist() {
+        val root = Files.createTempDirectory("Maddookie-settings-content")
+        try {
+            val file = root.resolve("settings.properties").toFile()
+            val store = AppSettingsStore(file)
+            assertFalse(store.settings.value.strictFilter)
+            store.update { it.copy(strictFilter = true) }
+            val restored = AppSettingsStore(file).settings.value
+            assertTrue(restored.strictFilter)
         } finally {
             root.toFile().deleteRecursively()
         }

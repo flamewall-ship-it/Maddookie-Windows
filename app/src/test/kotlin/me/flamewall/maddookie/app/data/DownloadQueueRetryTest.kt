@@ -22,7 +22,7 @@ class DownloadQueueRetryTest {
 
     private fun source(url: String, headers: Map<String, String> = mapOf("Referer" to "https://p/")) =
         AnimeVideoSource(
-            provider = "miruro",
+            provider = "Imported",
             server = "cdn",
             audio = "Sub",
             format = "hls",
@@ -30,6 +30,37 @@ class DownloadQueueRetryTest {
             url = url,
             headers = headers,
         )
+
+    @Test
+    fun duplicateActiveEnqueueReturnsTheExistingJob() = runBlocking {
+        val gate = CompletableDeferred<AnimeVideoSource?>()
+        val queue = DownloadQueueManager(
+            repository = null,
+            scope = this,
+            concurrency = 1,
+            runner = { _, _, _, _ -> episode },
+        )
+        val first = queue.enqueue(
+            title = "Test",
+            episode = 1.0,
+            url = "",
+            audio = "sub",
+            downloadRoot = Path.of("C:/anime"),
+            resolve = { gate.await() },
+        )
+        val second = queue.enqueue(
+            title = "Test",
+            episode = 1.0,
+            url = "",
+            audio = "sub",
+            downloadRoot = Path.of("C:/anime"),
+            resolve = { gate.await() },
+        )
+        assertEquals(first, second)
+        assertEquals(1, queue.jobs.value.size)
+        gate.complete(source("https://cdn.example/video.mp4"))
+        assertEquals(DownloadStatus.Done, awaitTerminal(queue, first).status)
+    }
 
     @Test
     fun resolvesAFreshSourceBeforeTheFirstAttempt() = runBlocking {
