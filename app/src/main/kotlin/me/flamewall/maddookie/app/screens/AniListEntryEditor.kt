@@ -57,7 +57,9 @@ import me.flamewall.maddookie.app.data.AniListListEntry
 import me.flamewall.maddookie.app.data.AniListListStatus
 import me.flamewall.maddookie.app.data.AniListScoreFormat
 import me.flamewall.maddookie.app.ui.MaddookieColors
+import me.flamewall.maddookie.app.ui.UiText
 import me.flamewall.maddookie.app.ui.appEnter
+import me.flamewall.maddookie.app.ui.uiText
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,15 +118,15 @@ internal fun ListEntryEditorDialog(
                     .padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Remove from $providerLabel?", color = MaddookieColors.Foreground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(uiText(UiText.EDITOR_REMOVE_TITLE, providerLabel), color = MaddookieColors.Foreground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "This removes ${entry.title} from your $providerLabel account list.",
+                    uiText(UiText.EDITOR_REMOVE_MESSAGE, entry.title, providerLabel),
                     color = MaddookieColors.MutedForeground,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+                    TextButton(onClick = { showDeleteConfirm = false }) { Text(uiText(UiText.CANCEL)) }
                     Spacer(Modifier.width(6.dp))
                     Button(
                         onClick = {
@@ -136,7 +138,7 @@ internal fun ListEntryEditorDialog(
                             containerColor = MaddookieColors.Destructive,
                             contentColor = MaddookieColors.Foreground,
                         ),
-                    ) { Text("Remove", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    ) { Text(uiText(UiText.EDITOR_REMOVE), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                 }
             }
         }

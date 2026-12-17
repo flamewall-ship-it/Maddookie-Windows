@@ -112,7 +112,7 @@ fun AnimePosterCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = cardMeta(anime),
+                text = cardMeta(anime, LocalUiLanguage.current),
                 color = MaddookieColors.MutedForeground,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
@@ -150,4 +150,3 @@ fun PosterSkeleton(modifier: Modifier = Modifier, width: Dp? = 160.dp) {
         Spacer(Modifier.height(2.dp))
     }
 }
-

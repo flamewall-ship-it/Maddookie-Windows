@@ -51,6 +51,9 @@ import me.flamewall.maddookie.app.ui.scroll.MaddookieScrollbar
 import me.flamewall.maddookie.core.model.countdown
 import me.flamewall.maddookie.core.model.formatLabel
 import kotlinx.coroutines.CancellationException
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.Surface
+import org.jetbrains.skia.svg.SVGDOM
 
  
 sealed interface LoadState<out T> {
@@ -179,7 +182,7 @@ fun AdultTag(modifier: Modifier = Modifier) {
 @Composable
 fun NextAiringTag(nextAiring: NextAiring, modifier: Modifier = Modifier) {
     Chip(
-        text = "Ep ${nextAiring.episode} ${countdown(nextAiring.airingAt)}",
+        text = uiText(UiText.CARD_AIRING, nextAiring.episode, cardCountdown(nextAiring.airingAt, System.currentTimeMillis() / 1000, LocalUiLanguage.current)),
         modifier = modifier,
         container = MaddookieColors.Chip,
         content = MaddookieColors.Score,
@@ -197,11 +200,32 @@ fun UpscaledTag(modifier: Modifier = Modifier) {
 }
 
  
-fun cardMeta(anime: AnimeCard): String = listOfNotNull(
-    formatLabel(anime.format),
-    anime.year?.toString(),
-    anime.episodes?.let { "$it eps" },
-).joinToString(" · ")
+fun cardMeta(anime: AnimeCard, language: UiLanguage = UiLanguage.ENGLISH): String {
+    val format = when (anime.format) {
+        "TV_SHORT" -> UiText.SCHEDULE_TV_SHORT.inLanguage(language)
+        "MOVIE" -> UiText.SCHEDULE_MOVIE.inLanguage(language)
+        "SPECIAL" -> UiText.SCHEDULE_SPECIAL.inLanguage(language)
+        "MUSIC" -> UiText.PROFILE_MUSIC_FORMAT.inLanguage(language)
+        else -> formatLabel(anime.format)
+    }
+    return listOfNotNull(
+        format,
+        anime.year?.toString(),
+        anime.episodes?.let { String.format(java.util.Locale.ROOT, UiText.SCHEDULE_EPISODE_COUNT.inLanguage(language), it) },
+    ).joinToString(" · ")
+}
+
+internal fun cardCountdown(airingAt: Long, now: Long, language: UiLanguage): String {
+    if (language == UiLanguage.ENGLISH) return countdown(airingAt, now)
+    val delta = (airingAt - now).coerceAtLeast(0)
+    if (delta < 60) return UiText.CARD_AIRING_NOW.inLanguage(language)
+    val duration = when {
+        delta >= 86_400 -> String.format(java.util.Locale.ROOT, UiText.SCHEDULE_DURATION_DAYS.inLanguage(language), delta / 86_400, delta % 86_400 / 3_600)
+        delta >= 3_600 -> String.format(java.util.Locale.ROOT, UiText.SCHEDULE_DURATION_HOURS.inLanguage(language), delta / 3_600, delta % 3_600 / 60)
+        else -> String.format(java.util.Locale.ROOT, UiText.SCHEDULE_DURATION_MINUTES.inLanguage(language), delta / 60)
+    }
+    return String.format(java.util.Locale.ROOT, UiText.SCHEDULE_IN.inLanguage(language), duration)
+}
 
  
 fun parseAnimeColor(value: String?, fallback: Color = MaddookieColors.CardHover): Color {
@@ -241,7 +265,7 @@ fun ErrorPanel(message: String, onRetry: () -> Unit, modifier: Modifier = Modifi
             )
         }
         Spacer(Modifier.height(16.dp))
-        Text("Couldn't reach AniList", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = MaddookieColors.Foreground)
+        Text(uiText(UiText.ERROR_ANILIST), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = MaddookieColors.Foreground)
         Spacer(Modifier.height(6.dp))
         Text(
             text = message,
@@ -261,7 +285,7 @@ fun ErrorPanel(message: String, onRetry: () -> Unit, modifier: Modifier = Modifi
         ) {
             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Try again", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(uiText(UiText.ERROR_TRY_AGAIN), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -324,14 +348,14 @@ fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
                 .background(MaddookieColors.Foreground),
             contentAlignment = Alignment.Center,
         ) {
-            Text("M", color = MaddookieColors.Background, fontSize = (size.value * 0.55f).sp, fontWeight = FontWeight.Bold)
+            Text("Z", color = MaddookieColors.Background, fontSize = (size.value * 0.55f).sp, fontWeight = FontWeight.Bold)
         }
     }
 }
 
 /**
- * Loads the Maddookie icon rasterized near [pixels].
- * Shared by the in-app brand mark, splash overlay, and the native window icon.
+ * Loads the Maddookie icon (vector first, raster fallbacks) rasterized to [pixels].
+ * Shared by the in-app brand mark and the native window icon.
  */
 object MaddookieIcon {
     private val cache = HashMap<Int, ImageBitmap>()
@@ -358,4 +382,3 @@ object MaddookieIcon {
         return bitmap
     }
 }
-

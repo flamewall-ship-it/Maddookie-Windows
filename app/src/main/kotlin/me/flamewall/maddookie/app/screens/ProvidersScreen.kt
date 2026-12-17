@@ -4,24 +4,25 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.ExtensionOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,29 +46,31 @@ import androidx.compose.ui.draganddrop.awtTransferable
 import androidx.compose.ui.draganddrop.dragData
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
-import me.flamewall.maddookie.app.data.ImportedProviderStatus
-import me.flamewall.maddookie.app.data.ImportedProviderState
-import me.flamewall.maddookie.app.data.ProviderCatalog
+import me.flamewall.maddookie.app.data.AppSettings
 import me.flamewall.maddookie.app.data.ProviderInfo
+import me.flamewall.maddookie.app.data.ImportedProviderStatus
+import me.flamewall.maddookie.app.data.ProviderCatalog
 import me.flamewall.maddookie.app.ui.MaddookieColors
 import me.flamewall.maddookie.app.ui.PageScrollbar
+import me.flamewall.maddookie.app.ui.UiText
+import me.flamewall.maddookie.app.ui.uiText
 import java.awt.datatransfer.DataFlavor
 import java.io.File
 
 /**
- * The video providers the app plays through.
+ * The video providers the viewer imported.
  *
- * Each provider is a WebAssembly module; the bundled ones cover the usual sites, and more can be
- * dropped in from disk.
+ * Maddookie ships with bundled WebAssembly providers, and more can be dropped in from disk.
  */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProvidersScreen(
     catalog: ProviderCatalog,
+    settings: AppSettings,
+    onSettingsChange: ((AppSettings) -> AppSettings) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var bundled by remember { mutableStateOf<List<ProviderInfo>>(emptyList()) }
@@ -118,10 +121,12 @@ fun ProvidersScreen(
         }
     }
 
-    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(Unit) {
+        refresh()
+    }
 
     val scrollState = rememberScrollState()
-    Box(Modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -139,9 +144,9 @@ fun ProvidersScreen(
             )
             Spacer(Modifier.width(13.dp))
             Column {
-                Text("Providers", color = MaddookieColors.Foreground, fontSize = 29.sp, lineHeight = 35.sp, fontWeight = FontWeight.Bold)
+                Text(uiText(UiText.PROVIDERS), color = MaddookieColors.Foreground, fontSize = 29.sp, lineHeight = 35.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "The video providers Maddookie plays through.",
+                    uiText(UiText.PROVIDER_SCREEN_DESCRIPTION),
                     color = MaddookieColors.MutedForeground,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
@@ -153,7 +158,7 @@ fun ProvidersScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(color = MaddookieColors.Foreground, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(12.dp))
-                Text("Loading providers…", color = MaddookieColors.MutedForeground, fontSize = 13.sp, lineHeight = 18.sp)
+                Text(uiText(UiText.PROVIDER_LOADING), color = MaddookieColors.MutedForeground, fontSize = 13.sp, lineHeight = 18.sp)
             }
         }
 
@@ -162,139 +167,122 @@ fun ProvidersScreen(
         }
 
         if (!loading) {
-            ProviderGroup(
-                title = "Bundled",
-                note = "Built-in catalog integration and bundled WebAssembly modules. Availability depends on initialization and the source.",
-                rows = bundled.map { info -> ProviderRowData(info.name, info.source, null) },
-            )
-
-            ProviderGroup(
-                title = "Added",
-                note = "Imported providers are checked before running: modules over 4 MiB, or ones that import WASI HTTP/sockets (typically JavaScript providers), are unsupported. Status here means the module passed those checks; it does not guarantee streams work.",
-                rows = imported.map { status ->
-                    val module = status.module
-                    ProviderRowData(
-                        name = module.name,
-                        note = "Imported · ${module.sizeBytes / 1024} KB · " + when (status.state) {
-                            ImportedProviderState.Ready -> "Ready"
-                            ImportedProviderState.Unsupported -> "Unsupported: ${status.reason.orEmpty()}"
-                            ImportedProviderState.Invalid -> "Invalid: ${status.reason.orEmpty()}"
-                        },
-                        onRemove = {
-                            scope.launch {
-                                runCatching { catalog.remove(module) }
-                                    .onFailure { error = it.message ?: "Couldn't remove the provider." }
-                                refresh()
-                            }
-                        },
+            if (bundled.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bundled", color = MaddookieColors.Foreground, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Built-in catalog integration and bundled WebAssembly modules. Availability depends on initialization and the source.",
+                        color = MaddookieColors.MutedForeground,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
                     )
-                },
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        val selected = chooseProviderFiles()
-                        if (selected.isNotEmpty()) {
-                            scope.launch { refresh(importProviderFiles(selected, catalog)) }
+                    bundled.forEach { info ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaddookieColors.Card)
+                                .border(1.dp, MaddookieColors.Border, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(info.name, color = MaddookieColors.Foreground, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
+                                Text(info.source, color = MaddookieColors.MutedForeground, fontSize = 12.sp, lineHeight = 16.sp)
+                            }
                         }
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaddookieColors.Primary,
-                        contentColor = MaddookieColors.PrimaryForeground,
-                    ),
-                ) {
-                    Text("Add provider (.wasm or .json)", fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
-                }
-                OutlinedButton(onClick = { refresh() }) {
-                    Text("Refresh", fontSize = 14.sp, lineHeight = 18.sp)
+                    }
                 }
             }
 
-            Text(
-                "Bundled and imported WebAssembly providers are sandboxed. Miruro is a built-in catalog integration. " +
-                    "JSON imports contain an encoded WebAssembly module.",
-                color = MaddookieColors.MutedForeground,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-            )
-        }
-    }
-    PageScrollbar(scrollState, Modifier.align(Alignment.CenterEnd))
-    }
-}
+            if (imported.isEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.ExtensionOff,
+                        contentDescription = null,
+                        tint = MaddookieColors.MutedForeground,
+                        modifier = Modifier.size(52.dp),
+                    )
+                    Text(uiText(UiText.PROVIDER_EMPTY), color = MaddookieColors.Foreground, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        uiText(UiText.PROVIDER_EMPTY_DETAIL),
+                        color = MaddookieColors.MutedForeground,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.widthIn(max = 460.dp),
+                    )
+                    Button(
+                        onClick = {
+                            val selected = chooseProviderFiles()
+                            if (selected.isNotEmpty()) {
+                                scope.launch { refresh(importProviderFiles(selected, catalog)) }
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaddookieColors.Primary,
+                            contentColor = MaddookieColors.PrimaryForeground,
+                        ),
+                    ) {
+                        Text(uiText(UiText.PROVIDER_IMPORT), fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(onClick = { refresh() }) {
+                        Text(uiText(UiText.REFRESH), fontSize = 14.sp, lineHeight = 18.sp)
+                    }
+                }
+            } else {
+                ProviderBrowser(imported, settings.providerGridDensity, { density -> onSettingsChange { it.copy(providerGridDensity = density) } }) { status ->
+                    scope.launch {
+                        try {
+                            catalog.remove(status.module)
+                            refresh()
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            error = failure.message ?: "Couldn't remove the provider."
+                        }
+                    }
+                }
+                Text(
+                    uiText(UiText.PROVIDER_LIMITS),
+                    color = MaddookieColors.MutedForeground, fontSize = 12.sp, lineHeight = 17.sp,
+                )
 
-@Composable
-private fun ProviderGroup(
-    title: String,
-    note: String,
-    rows: List<ProviderRowData>,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, color = MaddookieColors.Foreground, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
-        Text(note, color = MaddookieColors.MutedForeground, fontSize = 12.sp, lineHeight = 17.sp)
-        if (rows.isEmpty()) {
-            Text("None yet.", color = MaddookieColors.MutedForeground, fontSize = 13.sp, lineHeight = 18.sp)
-        }
-        rows.forEach { row ->
-            ProviderRow(name = row.name, note = row.note, onRemove = row.onRemove)
-        }
-    }
-}
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val selected = chooseProviderFiles()
+                            if (selected.isNotEmpty()) {
+                                scope.launch { refresh(importProviderFiles(selected, catalog)) }
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaddookieColors.Primary,
+                            contentColor = MaddookieColors.PrimaryForeground,
+                        ),
+                    ) {
+                        Text(uiText(UiText.PROVIDER_IMPORT), fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(onClick = { refresh() }) {
+                        Text(uiText(UiText.REFRESH), fontSize = 14.sp, lineHeight = 18.sp)
+                    }
+                }
 
-private data class ProviderRowData(
-    val name: String,
-    val note: String,
-    val onRemove: (() -> Unit)?,
-)
-
-@Composable
-private fun ProviderRow(name: String, note: String, onRemove: (() -> Unit)?) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaddookieColors.Card)
-            .border(1.dp, MaddookieColors.Border, RoundedCornerShape(12.dp))
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                name,
-                color = MaddookieColors.Foreground,
-                fontSize = 14.sp,
-                lineHeight = 19.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                note,
-                color = MaddookieColors.MutedForeground,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (onRemove != null) {
-            Spacer(Modifier.width(12.dp))
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .clickable(onClick = onRemove),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.DeleteOutline,
-                    contentDescription = "Remove $name",
-                    tint = MaddookieColors.MutedForeground,
-                    modifier = Modifier.size(18.dp),
+                Text(
+                    uiText(UiText.PROVIDER_SANDBOX),
+                    color = MaddookieColors.MutedForeground,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
                 )
             }
         }
+    }
+    PageScrollbar(scrollState, Modifier.align(Alignment.CenterEnd))
     }
 }
