@@ -83,6 +83,8 @@ data class RestoreSummary(
     val warnings: List<String> = emptyList(),
     /** What happened to the signed-in account's Plan to Watch, when this restore touched it. */
     val accountNote: String? = null,
+    val accountNotice: AccountTransferNotice? = null,
+    val detailsUnavailable: Boolean = false,
 ) {
     fun describe(): String = buildList {
         if (settings > 0) add("$settings setting${plural(settings)}")
@@ -178,14 +180,14 @@ object AppBackup {
                 if (text.trimStart().startsWith("<")) {
                     "That looks like a MyAnimeList export. Use Import MyAnimeList XML for it."
                 } else {
-                    "The chosen file is not the JSON a Maddookie backup is written as."
+                    "The chosen file is not the JSON an Maddookie backup is written as."
                 },
             )
         val format = root.string("format")
         if (format != FORMAT) {
             throw BackupFormatException(
                 if (format == null) {
-                    "The chosen file is not a Maddookie backup."
+                    "The chosen file is not an Maddookie backup."
                 } else {
                     "The chosen file declares itself as \"$format\" rather than $FORMAT."
                 },

@@ -1,4 +1,4 @@
-package me.flamewall.maddookie.app.data
+﻿package me.flamewall.maddookie.app.data
 
 import androidx.compose.ui.input.key.Key
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -12,6 +12,8 @@ import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.Properties
 import java.util.UUID
+import java.time.LocalDate
+import java.time.DateTimeException
 import me.flamewall.maddookie.app.ui.UiLanguage
 
 private val settingsLogger = KotlinLogging.logger("Maddookie.settings")
@@ -21,6 +23,18 @@ internal fun deviceAudioLanguage(): String? =
 
 const val DEFAULT_DISCORD_APPLICATION_ID = "1577972517589483551"
 val gpuAccelerationModes = setOf("auto", "off")
+
+internal data class BrowserGrid(val columns: Int, val rows: Int) {
+    override fun toString(): String = "${columns}x$rows"
+
+    companion object {
+        fun parse(value: String?): BrowserGrid {
+            val match = Regex("^([1-5])x([1-6])$").matchEntire(value.orEmpty())
+                ?: return BrowserGrid(3, 6)
+            return BrowserGrid(match.groupValues[1].toInt(), match.groupValues[2].toInt())
+        }
+    }
+}
 
 enum class HomeSection(val label: String) {
     CONTINUE_WATCHING("Continue watching"),
@@ -76,6 +90,9 @@ data class AppSettings(
     val preferredAudioLanguage: String? = deviceAudioLanguage(),
     val serverPriority: List<ServerPreference> = emptyList(),
     val caveServerPriority: List<ServerPreference> = emptyList(),
+    val serverGridDensity: String = "3x6",
+    val providerGridDensity: String = "3x6",
+    val serverPriorityMode: ServerPriorityMode = ServerPriorityMode.MANUAL,
     val subtitleLanguage: String = "en",
     val subtitlesByDefault: Boolean = true,
     val autoplayNextEpisode: Boolean = true,
@@ -97,6 +114,13 @@ data class AppSettings(
     val syncSavedToAccount: Boolean = true,
     /** AUTO, ANI_LIST or MY_ANIME_LIST. AUTO follows the only linked provider. */
     val trackingProvider: String = "AUTO",
+    val episodeNotifications: Boolean = true,
+    val backgroundEpisodeChecks: Boolean = false,
+    val episodeCheckIntervalMinutes: Int = 15,
+    val downloadNotifications: Boolean = false,
+    val desktopNotifications: Boolean = false,
+    val hideDesktopNotificationDetails: Boolean = false,
+    val muteNotificationsDuringPlayback: Boolean = true,
     val captionFont: String = "sans-serif",
     val captionFontFile: String = "",
     val buttonColor: String = "#87D66A",
@@ -214,14 +238,22 @@ data class AppSettings(
         get() = experimentalFeaturesEnabled
 }
 
-class AppSettingsStore(private val file: File = settingsFile()) {
+
+class AppSettingsStore(private val file: File = settingsFile(), private val today: () -> LocalDate = LocalDate::now) {
     private val lock = Any()
     private val mutableSettings = MutableStateFlow(readSettings())
     val settings = mutableSettings.asStateFlow()
 
+    init {
+    }
+
+
     fun update(transform: (AppSettings) -> AppSettings) = synchronized(lock) {
         val current = mutableSettings.value
-        val updated = transform(current).validated()
+        val candidate = transform(current).validated()
+        val updated = if (candidate.serverPriority.any { it.priorityMode != candidate.serverPriorityMode }) {
+            candidate.copy(serverPriority = candidate.serverPriority.map { it.copy(priorityMode = candidate.serverPriorityMode) })
+        } else candidate
         if (updated == current) return@synchronized
         writeSettings(updated)
         mutableSettings.value = updated
@@ -250,6 +282,8 @@ class AppSettingsStore(private val file: File = settingsFile()) {
                     enabled = properties.getProperty("serverPriority${index}Enabled", "true").toBooleanStrictOrNull() ?: true,
                     audioKinds = parseServerAudioKinds(properties.getProperty("serverPriority${index}Audio")),
                     languages = parseServerLanguages(properties.getProperty("serverPriority${index}Languages")),
+                    pinnedPosition = properties.getProperty("serverPriority${index}PinnedPosition")?.toIntOrNull()?.takeIf { it >= 0 },
+                    priorityMode = parseServerPriorityMode(properties.getProperty("serverPriorityMode")),
                 )
             }.filter { it.provider.isNotBlank() && it.server.isNotBlank() },
             caveServerPriority = (1..(properties.getProperty("caveServerPriorityCount")?.toIntOrNull()?.coerceIn(0, 10000) ?: 0)).map { index ->
@@ -261,6 +295,9 @@ class AppSettingsStore(private val file: File = settingsFile()) {
                     languages = parseServerLanguages(properties.getProperty("caveServerPriority${index}Languages")),
                 )
             }.filter { it.provider.isNotBlank() && it.server.isNotBlank() },
+            serverGridDensity = BrowserGrid.parse(properties.getProperty("serverGridDensity")).toString(),
+            providerGridDensity = BrowserGrid.parse(properties.getProperty("providerGridDensity")).toString(),
+            serverPriorityMode = parseServerPriorityMode(properties.getProperty("serverPriorityMode")),
             subtitleLanguage = properties.getProperty("subtitleLanguage", "en"),
             subtitlesByDefault = properties.getProperty("subtitlesByDefault", "true").toBooleanStrictOrNull() ?: true,
             autoplayNextEpisode = properties.getProperty("autoplayNextEpisode", "true").toBooleanStrictOrNull() ?: true,
@@ -282,6 +319,13 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             pauseDetails = properties.getProperty("pauseDetails", "false").toBooleanStrictOrNull() ?: false,
             volume = properties.getProperty("volume", "100").toIntOrNull() ?: 100,
             subtitleScale = properties.getProperty("subtitleScale", "1.0").toFloatOrNull() ?: 1f,
+            episodeNotifications = properties.getProperty("episodeNotifications", "true").toBooleanStrictOrNull() ?: true,
+            backgroundEpisodeChecks = properties.getProperty("backgroundEpisodeChecks", "false").toBooleanStrictOrNull() ?: false,
+            episodeCheckIntervalMinutes = properties.getProperty("episodeCheckIntervalMinutes")?.toIntOrNull()?.takeIf { it in setOf(15, 30, 60) } ?: 15,
+            downloadNotifications = properties.getProperty("downloadNotifications", "false").toBooleanStrictOrNull() ?: false,
+            desktopNotifications = properties.getProperty("desktopNotifications", "false").toBooleanStrictOrNull() ?: false,
+            hideDesktopNotificationDetails = properties.getProperty("hideDesktopNotificationDetails", "false").toBooleanStrictOrNull() ?: false,
+            muteNotificationsDuringPlayback = properties.getProperty("muteNotificationsDuringPlayback", "true").toBooleanStrictOrNull() ?: true,
             captionFont = properties.getProperty("captionFont", "sans-serif"),
             captionFontFile = resolvePortableFontPath(properties.getProperty("captionFontFile", ""), System.getProperty("os.name"), portableUserDataDirectory()),
             buttonColor = properties.getProperty("buttonColor", "#87D66A"),
@@ -353,7 +397,9 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             autoDetectDirectories = parseDirectories(properties.getProperty("autoDetectDirectories")),
             autoDetectSettleSeconds = properties.getProperty("autoDetectSettleSeconds", "45")
                 .toIntOrNull()?.coerceIn(10, 600) ?: 45,
-        ).validated()
+        ).validated().let { settings ->
+            settings
+        }
     }
 
     private fun writeSettings(settings: AppSettings) {
@@ -368,7 +414,11 @@ class AppSettingsStore(private val file: File = settingsFile()) {
                 setProperty("serverPriority${index + 1}Enabled", preference.enabled.toString())
                 setProperty("serverPriority${index + 1}Audio", preference.audioKinds.sorted().joinToString("|"))
                 setProperty("serverPriority${index + 1}Languages", preference.languages.sorted().joinToString("|"))
+                preference.pinnedPosition?.let { setProperty("serverPriority${index + 1}PinnedPosition", it.toString()) }
             }
+            setProperty("serverPriorityMode", settings.serverPriorityMode.name)
+            setProperty("serverGridDensity", settings.serverGridDensity)
+            setProperty("providerGridDensity", settings.providerGridDensity)
             setProperty("caveServerPriorityCount", settings.caveServerPriority.size.toString())
             settings.caveServerPriority.forEachIndexed { index, preference ->
                 setProperty("caveServerPriority${index + 1}Provider", preference.provider)
@@ -396,6 +446,13 @@ class AppSettingsStore(private val file: File = settingsFile()) {
             setProperty("pauseDetails", settings.pauseDetails.toString())
             setProperty("volume", settings.volume.toString())
             setProperty("subtitleScale", settings.subtitleScale.toString())
+            setProperty("episodeNotifications", settings.episodeNotifications.toString())
+            setProperty("backgroundEpisodeChecks", settings.backgroundEpisodeChecks.toString())
+            setProperty("episodeCheckIntervalMinutes", settings.episodeCheckIntervalMinutes.toString())
+            setProperty("downloadNotifications", settings.downloadNotifications.toString())
+            setProperty("desktopNotifications", settings.desktopNotifications.toString())
+            setProperty("hideDesktopNotificationDetails", settings.hideDesktopNotificationDetails.toString())
+            setProperty("muteNotificationsDuringPlayback", settings.muteNotificationsDuringPlayback.toString())
             setProperty("captionFont", settings.captionFont)
             setProperty("captionFontFile", settings.captionFontFile)
             setProperty("buttonColor", settings.buttonColor)
@@ -522,6 +579,7 @@ class AppSettingsStore(private val file: File = settingsFile()) {
         appFontFile = appFontFile.take(2048),
         downloadDirectory = downloadDirectory?.let { runCatching { Path.of(it).toAbsolutePath().normalize().toString() }.getOrNull() },
         preferredResolution = preferredResolution.takeIf { it in resolutionChoices } ?: "auto",
+        episodeCheckIntervalMinutes = episodeCheckIntervalMinutes.takeIf { it in setOf(15, 30, 60) } ?: 15,
         discordApplicationId = discordApplicationId.filter(Char::isDigit).take(20),
         homeSectionOrder = HomeSection.normalizeOrder(homeSectionOrder),
         hiddenHomeSections = hiddenHomeSections.intersect(HomeSection.entries.toSet()),
@@ -581,4 +639,3 @@ private fun parseServerAudioKinds(value: String?): Set<String> =
 
 private fun parseServerLanguages(value: String?): Set<String> =
     value.orEmpty().split('|').map(String::trim).filter(String::isNotBlank).toSet()
-

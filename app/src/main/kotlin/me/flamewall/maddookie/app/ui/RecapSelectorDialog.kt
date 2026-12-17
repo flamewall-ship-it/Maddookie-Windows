@@ -61,6 +61,7 @@ fun RecapSelectorDialog(
     onCancelMashup: () -> Unit,
     onPlayMashup: () -> Unit,
     onRetry: () -> Unit,
+    onUpdateYtDlp: () -> Unit,
     onSkip: () -> Unit,
     onDismiss: () -> Unit,
     onVideoSelected: (RecapVideo) -> Unit,
@@ -94,6 +95,9 @@ fun RecapSelectorDialog(
                         if (shown.isEmpty()) Text("No more matching results found.", color = MaddookieColors.MutedForeground)
                         shown.forEach { video -> RecapRow(video) { onVideoSelected(video) } }
                         TextButton(onClick = onSkip) { Text(if (page < 3) "Skip results (${3 - page} remaining)" else "Skip results", color = MaddookieColors.Primary) }
+                    }
+                    if (!loading) {
+                        TextButton(onClick = onUpdateYtDlp) { Text("Update yt-dlp and retry search", color = MaddookieColors.Primary) }
                     }
                     Text("Episode mashup", color = MaddookieColors.Foreground, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
                     Text("Download the season and create a recap with CC0 music and four normal-speed moments per episode. Requires FFmpeg, substantial storage and time.", color = MaddookieColors.MutedForeground, fontSize = 12.sp)

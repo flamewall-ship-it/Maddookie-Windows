@@ -42,10 +42,12 @@ import me.flamewall.maddookie.app.data.AppSettingsStore
 import me.flamewall.maddookie.app.data.AppSettings
 import me.flamewall.maddookie.app.data.TrackingAccount
 import me.flamewall.maddookie.app.data.DiagnosticLogging
+import me.flamewall.maddookie.app.data.currentAppVersion
+import me.flamewall.maddookie.app.data.DesktopNotifications
+import me.flamewall.maddookie.app.data.DesktopNotificationSink
 import me.flamewall.maddookie.app.data.DependencyManager
 import me.flamewall.maddookie.app.data.DirectMediaDownloader
 import me.flamewall.maddookie.app.data.PortableUserDataMigration
-import me.flamewall.maddookie.app.data.currentAppVersion
 import me.flamewall.maddookie.app.data.SavedWindow
 import me.flamewall.maddookie.app.data.SingleInstance
 import me.flamewall.maddookie.app.data.WindowStateStore
@@ -185,6 +187,19 @@ fun main() {
     val trayState = rememberTrayState()
     val traySupported = remember { isTraySupported }
     var isQuitting by remember { mutableStateOf(false) }
+
+    DisposableEffect(traySupported, trayState) {
+        DesktopNotifications.attach(
+            if (traySupported) {
+                DesktopNotificationSink { title, message ->
+                    trayState.sendNotification(androidx.compose.ui.window.Notification(title = title, message = message))
+                }
+            } else {
+                null
+            },
+        )
+        onDispose { DesktopNotifications.attach(null) }
+    }
 
     if (traySupported) {
         Tray(
@@ -560,4 +575,3 @@ private const val SWP_NOMOVE = 0x0002
 private const val SWP_NOSIZE = 0x0001
 private const val SW_RESTORE = 9
 private const val SW_MAXIMIZE = 3
-

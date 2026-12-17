@@ -64,6 +64,8 @@ import me.flamewall.maddookie.app.ui.PageScrollbar
 import me.flamewall.maddookie.app.ui.PosterSkeleton
 import me.flamewall.maddookie.app.ui.loadState
 import me.flamewall.maddookie.app.ui.UiText
+import me.flamewall.maddookie.app.ui.LocalUiLanguage
+import me.flamewall.maddookie.app.ui.genreText
 import me.flamewall.maddookie.app.ui.uiText
 import me.flamewall.maddookie.core.model.AnimeCard
 import me.flamewall.maddookie.core.model.GENRES
@@ -127,10 +129,11 @@ fun BrowseScreen(
         }
     }
 
+    val language = LocalUiLanguage.current
     val label = when {
-        query.isNotBlank() && genre != null -> uiText(UiText.QUERY_IN_GENRE, query.trim(), genre!!)
+        query.isNotBlank() && genre != null -> uiText(UiText.QUERY_IN_GENRE, query.trim(), genreText(genre!!, language))
         query.isNotBlank() -> uiText(UiText.RESULTS_FOR, query.trim())
-        genre != null -> uiText(UiText.POPULAR_IN, genre!!)
+        genre != null -> uiText(UiText.POPULAR_IN, genreText(genre!!, language))
         else -> uiText(UiText.TRENDING_NOW)
     }
 
@@ -152,7 +155,7 @@ fun BrowseScreen(
             ) {
                 GenreChip(label = uiText(UiText.ALL), selected = genre == null) { genre = null }
                 GENRES.filter { it != "Hentai" }.forEach { item ->
-                    GenreChip(label = item, selected = genre == item) {
+                    GenreChip(label = genreText(item, language), selected = genre == item) {
                         genre = if (genre == item) null else item
                     }
                 }
@@ -371,4 +374,3 @@ private fun GenreChip(label: String, selected: Boolean, onClick: () -> Unit) {
         )
     }
 }
-

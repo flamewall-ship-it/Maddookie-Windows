@@ -62,6 +62,8 @@ import me.flamewall.maddookie.core.model.AnimeCard
 import me.flamewall.maddookie.app.ui.MaddookieColors
 import me.flamewall.maddookie.app.ui.PageScrollbar
 import me.flamewall.maddookie.app.ui.RemoteImage
+import me.flamewall.maddookie.app.ui.UiText
+import me.flamewall.maddookie.app.ui.uiText
 import me.flamewall.maddookie.app.ui.parseAnimeColor
 
 @Composable
@@ -129,21 +131,21 @@ internal fun UpscalePickerContent(
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(start = inset, end = 12.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Upscale to 4K", color = MaddookieColors.Foreground, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Choose an anime, then its downloaded episodes.", color = MaddookieColors.MutedForeground, fontSize = 12.sp)
+                    Text(uiText(UiText.UPSCALE_TITLE), color = MaddookieColors.Foreground, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+                    Text(uiText(UiText.UPSCALE_CHOOSE_HELP), color = MaddookieColors.MutedForeground, fontSize = 12.sp)
                 }
-                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close upscale picker", tint = MaddookieColors.MutedForeground) }
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, uiText(UiText.UPSCALE_CLOSE), tint = MaddookieColors.MutedForeground) }
             }
             HorizontalDivider(color = MaddookieColors.Border)
             if (active == null) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = inset, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Your downloads", color = MaddookieColors.Foreground, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                    Text("${groups.size} anime", color = MaddookieColors.MutedForeground, fontSize = 12.sp)
+                    Text(uiText(UiText.UPSCALE_DOWNLOADS), color = MaddookieColors.Foreground, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text(uiText(UiText.UPSCALE_ANIME_COUNT, groups.size), color = MaddookieColors.MutedForeground, fontSize = 12.sp)
                 }
                 val gridState = rememberLazyGridState()
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (groups.isEmpty()) {
-                        Text("Download an episode first, then choose it here.", color = MaddookieColors.MutedForeground, modifier = Modifier.align(Alignment.Center).padding(inset))
+                        Text(uiText(UiText.UPSCALE_EMPTY), color = MaddookieColors.MutedForeground, modifier = Modifier.align(Alignment.Center).padding(inset))
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(if (compact) 112.dp else 132.dp),
@@ -163,18 +165,18 @@ internal fun UpscalePickerContent(
             } else {
                 Row(Modifier.fillMaxWidth().padding(horizontal = inset, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to anime covers", tint = MaddookieColors.Foreground)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, uiText(UiText.UPSCALE_BACK), tint = MaddookieColors.Foreground)
                     }
                     UpscaleArtwork(active.anime, Modifier.width(38.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)), small = true)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(active.anime.title, color = MaddookieColors.Foreground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("${active.episodes.size} downloaded files", color = MaddookieColors.MutedForeground, fontSize = 11.sp)
+                        Text(uiText(UiText.UPSCALE_FILES, active.episodes.size), color = MaddookieColors.MutedForeground, fontSize = 11.sp)
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(start = inset, end = inset, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Select episodes", color = MaddookieColors.Foreground, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onSelectShow) { Text("Select all", fontSize = 12.sp) }
-                    TextButton(onClick = onClearShow) { Text("Clear", fontSize = 12.sp) }
+                    Text(uiText(UiText.UPSCALE_SELECT_EPISODES), color = MaddookieColors.Foreground, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onSelectShow) { Text(uiText(UiText.UPSCALE_SELECT_ALL), fontSize = 12.sp) }
+                    TextButton(onClick = onClearShow) { Text(uiText(UiText.UPSCALE_CLEAR), fontSize = 12.sp) }
                 }
                 val gridState = key(active.key) { rememberLazyGridState() }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -208,26 +210,36 @@ internal fun UpscalePickerContent(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             SelectionMark(chosen)
-                            Text(option.label, color = MaddookieColors.Foreground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(uiText(upscaleModeLabelKey(option)), color = MaddookieColors.Foreground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
-                Text(mode.description, color = MaddookieColors.MutedForeground, fontSize = 11.sp, lineHeight = 15.sp)
+                Text(uiText(upscaleModeDescriptionKey(mode)), color = MaddookieColors.MutedForeground, fontSize = 11.sp, lineHeight = 15.sp)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("$selectedCount ${if (selectedCount == 1) "file" else "files"} selected", color = MaddookieColors.Foreground, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        if (!compact) Text("Originals are kept. Selections stay when switching anime.", color = MaddookieColors.MutedForeground, fontSize = 11.sp)
+                        Text(uiText(if (selectedCount == 1) UiText.UPSCALE_FILE_SELECTED else UiText.UPSCALE_FILES_SELECTED, selectedCount), color = MaddookieColors.Foreground, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        if (!compact) Text(uiText(UiText.UPSCALE_ORIGINALS), color = MaddookieColors.MutedForeground, fontSize = 11.sp)
                     }
-                    if (selectedCount > 0) TextButton(onClick = onClearAll) { Text("Clear all", fontSize = 12.sp) }
+                    if (selectedCount > 0) TextButton(onClick = onClearAll) { Text(uiText(UiText.UPSCALE_CLEAR_ALL), fontSize = 12.sp) }
                     Spacer(Modifier.width(6.dp))
                     Button(
                         onClick = onConfirm, enabled = selectedCount > 0, shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaddookieColors.Primary, contentColor = MaddookieColors.PrimaryForeground),
-                    ) { Text("Start ${mode.label}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    ) { Text(uiText(UiText.UPSCALE_START, uiText(upscaleModeLabelKey(mode))), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                 }
             }
         }
     }
+}
+
+internal fun upscaleModeLabelKey(mode: UpscaleMode): UiText = when (mode) {
+    UpscaleMode.Fast4K -> UiText.UPSCALE_FAST
+    UpscaleMode.AIQuality -> UiText.UPSCALE_AI
+}
+
+internal fun upscaleModeDescriptionKey(mode: UpscaleMode): UiText = when (mode) {
+    UpscaleMode.Fast4K -> UiText.UPSCALE_FAST_HELP
+    UpscaleMode.AIQuality -> UiText.UPSCALE_AI_HELP
 }
 
 @Composable
@@ -240,7 +252,7 @@ private fun UpscaleCoverButton(group: UpscaleAnimeGroup, selectedCount: Int, onC
             UpscaleArtwork(group.anime, Modifier.fillMaxSize())
             if (selectedCount > 0) {
                 Text(
-                    "$selectedCount selected",
+                    uiText(UiText.DOWNLOAD_SELECTED, selectedCount),
                     Modifier.align(Alignment.BottomStart).padding(7.dp).clip(RoundedCornerShape(6.dp))
                         .background(MaddookieColors.Primary).padding(horizontal = 7.dp, vertical = 4.dp),
                     color = MaddookieColors.PrimaryForeground, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
@@ -248,7 +260,7 @@ private fun UpscaleCoverButton(group: UpscaleAnimeGroup, selectedCount: Int, onC
             }
         }
         Text(group.anime.title, color = MaddookieColors.Foreground, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text("${group.episodes.map { it.episode }.distinct().size} episodes", color = MaddookieColors.MutedForeground, fontSize = 11.sp)
+        Text(uiText(UiText.UPSCALE_EPISODES, group.episodes.map { it.episode }.distinct().size), color = MaddookieColors.MutedForeground, fontSize = 11.sp)
     }
 }
 
@@ -256,7 +268,7 @@ private fun UpscaleCoverButton(group: UpscaleAnimeGroup, selectedCount: Int, onC
 private fun UpscaleArtwork(anime: AnimeCard, modifier: Modifier, small: Boolean = false) {
     val tint = parseAnimeColor(anime.color)
     if (!anime.cover.isNullOrBlank()) {
-        RemoteImage(anime.cover, "Downloaded episodes for ${anime.title}", modifier, placeholderColor = tint)
+        RemoteImage(anime.cover, uiText(UiText.UPSCALE_ARTWORK, anime.title), modifier, placeholderColor = tint)
     } else {
         Box(modifier.background(tint.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) {
             val initials = anime.title.split(Regex("\\s+")).filter { it.firstOrNull()?.isLetterOrDigit() == true }
@@ -276,7 +288,7 @@ private fun UpscaleEpisodeButton(entry: LocalEpisode, selected: Boolean, onClick
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Episode ${formatEpisode(entry.episode)}", color = MaddookieColors.Foreground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(uiText(UiText.DOWNLOAD_SCAN_EPISODE, formatEpisode(entry.episode)), color = MaddookieColors.Foreground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             SelectionMark(selected)
         }
         Text(entry.episodeTitle?.takeIf(String::isNotBlank) ?: entry.path.fileName.toString(), color = MaddookieColors.MutedForeground, fontSize = 11.sp, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -51,6 +51,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +76,8 @@ private object DiscordCardTokens {
     val DndRed = Color(0xFFF23F42)
     val ElapsedGreen = Color(0xFF45C476)
     val CopiedGreen = Color(0xFF57F287)
+    val TileBg = Color(0xFFF8F9FA)
+    val TileInk = Color(0xFF2B2D31)
     val PopupBg = Color(0xFF111214)
 
     const val DefaultAvatarUrl =
@@ -87,13 +90,14 @@ fun DiscordProfilePreview(
     username: String = "flamewall",
     avatarUrl: String? = DiscordCardTokens.DefaultAvatarUrl,
     statusThought: String = "it means nothing even if your the most beautiful...",
-    subtitle: String = "Maddookie",
-    bio: String = "Watching anime on Maddookie",
+    subtitle: String = "flamewall",
+    bio: String = "my rods pretty long",
     activityDetails: String = "On S01E11",
     activityArtworkUrl: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
     var copied by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableIntStateOf(325) } // 5:25
     var isPaused by remember { mutableStateOf(false) }
@@ -216,7 +220,7 @@ fun DiscordProfilePreview(
                     )
                     if (copied) {
                         Text(
-                            text = "Copied",
+                            text = uiText(UiText.ACCOUNT_PREVIEW_COPIED),
                             color = DiscordCardTokens.CopiedGreen,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
@@ -298,7 +302,7 @@ fun DiscordProfilePreview(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            if (isPaused) "Resume timer" else "Pause timer",
+                                            uiText(if (isPaused) UiText.ACCOUNT_PREVIEW_RESUME else UiText.ACCOUNT_PREVIEW_PAUSE),
                                             color = DiscordCardTokens.TextSecondary,
                                             fontSize = 12.sp,
                                         )
@@ -311,7 +315,7 @@ fun DiscordProfilePreview(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            "Reset to 5:25",
+                                            uiText(UiText.ACCOUNT_PREVIEW_RESET),
                                             color = DiscordCardTokens.TextSecondary,
                                             fontSize = 12.sp,
                                         )
@@ -334,11 +338,11 @@ fun DiscordProfilePreview(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (activityArtworkUrl.isNullOrBlank()) {
-                            BrandMark(size = 60.dp)
+                            UnknownPresenceArtTile()
                         } else {
                             RemoteImage(
                                 url = activityArtworkUrl,
-                                contentDescription = "Maddookie artwork",
+                                contentDescription = uiText(UiText.ACCOUNT_PREVIEW_ART),
                                 modifier = Modifier
                                     .size(60.dp)
                                     .clip(RoundedCornerShape(10.dp)),
@@ -384,6 +388,46 @@ fun DiscordProfilePreview(
                         }
                     }
                 }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Discord RPC buttons (opens Maddookie / GitHub in the browser)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(DiscordCardTokens.ActivityBg)
+                            .border(1.dp, DiscordCardTokens.ActivityBorder, RoundedCornerShape(8.dp))
+                            .clickable { uriHandler.openUri("https://maddookie.cc") }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = uiText(UiText.ACCOUNT_PREVIEW_VISIT),
+                            color = DiscordCardTokens.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(DiscordCardTokens.ActivityBg)
+                            .border(1.dp, DiscordCardTokens.ActivityBorder, RoundedCornerShape(8.dp))
+                            .clickable { uriHandler.openUri("https://github.com/maddookiecommunity/kotlindesktop") }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = uiText(UiText.ACCOUNT_PREVIEW_STAR),
+                            color = DiscordCardTokens.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
         }
     }
@@ -407,7 +451,7 @@ private fun AvatarWithDndBadge(
             if (avatarBitmap != null) {
                 Image(
                     bitmap = avatarBitmap,
-                    contentDescription = "$displayName avatar",
+                    contentDescription = uiText(UiText.ACCOUNT_PREVIEW_AVATAR, displayName),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
@@ -448,7 +492,7 @@ private fun AvatarWithDndBadge(
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = "Do Not Disturb",
+                        text = uiText(UiText.ACCOUNT_PREVIEW_DND),
                         color = DiscordCardTokens.TextPrimary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
@@ -534,6 +578,31 @@ private fun ThoughtStatusBubble(
                 lineHeight = 17.5.sp,
             )
         }
+    }
+}
+
+@Composable
+private fun UnknownPresenceArtTile() {
+    Box(
+        modifier = Modifier
+            .size(60.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(DiscordCardTokens.TileBg),
+    ) {
+        val dotModifier = Modifier.size(5.dp).clip(CircleShape).background(DiscordCardTokens.TileInk)
+        Box(dotModifier.align(Alignment.TopStart).offset(x = 7.dp, y = 7.dp))
+        Box(dotModifier.align(Alignment.TopEnd).offset(x = (-7).dp, y = 7.dp))
+        Box(dotModifier.align(Alignment.BottomStart).offset(x = 7.dp, y = (-7).dp))
+        Box(dotModifier.align(Alignment.BottomEnd).offset(x = (-7).dp, y = (-7).dp))
+
+        Text(
+            text = "?",
+            color = DiscordCardTokens.TileInk,
+            fontSize = 28.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.align(Alignment.Center),
+        )
     }
 }
 

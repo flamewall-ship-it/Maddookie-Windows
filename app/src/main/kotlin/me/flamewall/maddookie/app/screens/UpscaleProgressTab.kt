@@ -29,10 +29,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.flamewall.maddookie.app.data.UpscaleJob
+import me.flamewall.maddookie.app.data.UpscaleStage
 import me.flamewall.maddookie.app.data.UpscaleStatus
 import me.flamewall.maddookie.app.data.formatUpscalePercent
 import me.flamewall.maddookie.app.ui.MaddookieColors
 import me.flamewall.maddookie.app.ui.PageScrollbar
+import me.flamewall.maddookie.app.ui.UiText
+import me.flamewall.maddookie.app.ui.uiText
 
 @Composable
 fun UpscaleProgressTab(
@@ -44,7 +47,7 @@ fun UpscaleProgressTab(
     if (jobs.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                "No upscale jobs yet. Use the Upscale button on the Downloads tab.",
+                uiText(UiText.UPSCALE_NO_JOBS),
                 color = MaddookieColors.MutedForeground,
                 fontSize = 13.sp,
             )
@@ -68,7 +71,7 @@ fun UpscaleProgressTab(
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onClearFinished) {
-                Text("Clear finished", color = MaddookieColors.MutedForeground, fontSize = 12.sp)
+                Text(uiText(UiText.DOWNLOAD_CLEAR_FINISHED), color = MaddookieColors.MutedForeground, fontSize = 12.sp)
             }
         }
     }
@@ -97,13 +100,13 @@ private fun UpscaleJobCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "Episode ${formatUpscaleEpisode(job.episode)} · ${job.mode.label}",
+                        "${uiText(UiText.DOWNLOAD_SCAN_EPISODE, formatUpscaleEpisode(job.episode))} · ${uiText(upscaleModeLabelKey(job.mode))}",
                         color = MaddookieColors.MutedForeground,
                         fontSize = 12.sp,
                     )
                 }
                 Text(
-                    job.status.name,
+                    uiText(upscaleStatusKey(job.status)),
                     color = when (job.status) {
                         UpscaleStatus.Failed -> MaddookieColors.Destructive
                         UpscaleStatus.Completed -> MaddookieColors.Success
@@ -121,7 +124,7 @@ private fun UpscaleJobCard(
                     trackColor = MaddookieColors.Border,
                 )
                 Text(
-                    "${formatUpscalePercent(job.progress)} · ${job.activity.stage.label}",
+                    "${formatUpscalePercent(job.progress)} · ${uiText(upscaleStageKey(job.activity.stage))}",
                     color = MaddookieColors.MutedForeground,
                     fontSize = 11.sp,
                 )
@@ -131,16 +134,17 @@ private fun UpscaleJobCard(
                     fontSize = 11.sp,
                 )
                 if (job.activity.totalFrames > 0) {
-                    val speed = job.activity.framesPerSecond?.let { " · %.3g frames/s".format(java.util.Locale.ROOT, it) }.orEmpty()
+                    val speed = job.activity.framesPerSecond?.let { uiText(UiText.UPSCALE_FRAME_SPEED, "%.3g".format(java.util.Locale.ROOT, it)) }
+                    val frames = uiText(UiText.UPSCALE_FRAMES, job.activity.completedFrames, job.activity.totalFrames)
                     Text(
-                        "${job.activity.completedFrames} / ${job.activity.totalFrames} frames$speed",
+                        if (speed == null) frames else "$frames · $speed",
                         color = MaddookieColors.MutedForeground,
                         fontSize = 11.sp,
                     )
                 }
                 if (job.activity.secondsSinceOutput >= 120) {
                     Text(
-                        "No process output for ${job.activity.secondsSinceOutput}s. The current step may be slow or stalled; check the Maddookie log or cancel and retry.",
+                        uiText(UiText.UPSCALE_STALLED, job.activity.secondsSinceOutput),
                         color = MaddookieColors.Warning,
                         fontSize = 11.sp,
                     )
@@ -162,14 +166,32 @@ private fun UpscaleJobCard(
                         containerColor = MaddookieColors.Secondary,
                         contentColor = MaddookieColors.Foreground,
                     ),
-                ) { Text("Cancel", fontSize = 12.sp) }
+                ) { Text(uiText(UiText.CANCEL), fontSize = 12.sp) }
             } else if (job.status == UpscaleStatus.Failed || job.status == UpscaleStatus.Cancelled) {
                 TextButton(onClick = { onRetry(job.id) }) {
-                    Text("Retry", color = MaddookieColors.Primary, fontSize = 12.sp)
+                    Text(uiText(UiText.UPSCALE_RETRY), color = MaddookieColors.Primary, fontSize = 12.sp)
                 }
             }
         }
     }
+}
+
+internal fun upscaleStatusKey(status: UpscaleStatus): UiText = when (status) {
+    UpscaleStatus.Queued -> UiText.UPSCALE_QUEUED
+    UpscaleStatus.Upscaling -> UiText.UPSCALE_RUNNING
+    UpscaleStatus.Completed -> UiText.UPSCALE_COMPLETED
+    UpscaleStatus.Failed -> UiText.UPSCALE_FAILED
+    UpscaleStatus.Cancelled -> UiText.UPSCALE_CANCELLED
+}
+
+internal fun upscaleStageKey(stage: UpscaleStage): UiText = when (stage) {
+    UpscaleStage.Preparing -> UiText.UPSCALE_PREPARING
+    UpscaleStage.Extracting -> UiText.UPSCALE_EXTRACTING
+    UpscaleStage.Upscaling -> UiText.UPSCALE_AI_STAGE
+    UpscaleStage.Encoding -> UiText.UPSCALE_ENCODING
+    UpscaleStage.Joining -> UiText.UPSCALE_JOINING
+    UpscaleStage.Audio -> UiText.UPSCALE_AUDIO_STAGE
+    UpscaleStage.Completed -> UiText.UPSCALE_COMPLETED
 }
 
 private fun formatUpscaleEpisode(episode: Double): String =

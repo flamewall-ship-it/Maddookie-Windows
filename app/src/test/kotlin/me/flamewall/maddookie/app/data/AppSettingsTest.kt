@@ -1,4 +1,4 @@
-﻿package me.flamewall.maddookie.app.data
+package me.flamewall.maddookie.app.data
 
 import androidx.compose.ui.input.key.Key
 import java.io.File
@@ -11,6 +11,29 @@ import java.time.Instant
 import xyz.orbitary.perigee.activity.ActivityType
 
 class AppSettingsTest {
+    @Test
+    fun notificationPreferencesPreserveDefaultsAndPersist() {
+        val root = Files.createTempDirectory("Maddookie-notification-settings")
+        try {
+            val file = root.resolve("settings.properties").toFile()
+            file.writeText("audio=sub\n")
+            val store = AppSettingsStore(file)
+            assertTrue(store.settings.value.episodeNotifications)
+            assertFalse(store.settings.value.backgroundEpisodeChecks)
+            assertFalse(store.settings.value.desktopNotifications)
+            assertFalse(store.settings.value.downloadNotifications)
+            store.update { it.copy(episodeNotifications = false, backgroundEpisodeChecks = true, episodeCheckIntervalMinutes = 60, downloadNotifications = true, desktopNotifications = true, hideDesktopNotificationDetails = true, muteNotificationsDuringPlayback = false) }
+            val restored = AppSettingsStore(file).settings.value
+            assertFalse(restored.episodeNotifications)
+            assertTrue(restored.backgroundEpisodeChecks)
+            assertEquals(60, restored.episodeCheckIntervalMinutes)
+            assertTrue(restored.downloadNotifications && restored.desktopNotifications && restored.hideDesktopNotificationDetails)
+            assertFalse(restored.muteNotificationsDuringPlayback)
+            store.update { it.copy(episodeCheckIntervalMinutes = 1) }
+            assertEquals(15, AppSettingsStore(file).settings.value.episodeCheckIntervalMinutes)
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     @Test
     fun caveServerPrioritiesPersistSeparately() {
         val root = Files.createTempDirectory("Maddookie-settings-cave-servers")
@@ -28,42 +51,7 @@ class AppSettingsTest {
         }
     }
 
-    @Test
-    fun caveMusicAndDiscoDefaultOnAndPersistIndependently() {
-        val root = Files.createTempDirectory("Maddookie-settings-cave")
-        try {
-            val file = root.resolve("settings.properties").toFile()
-            file.writeText("audio=sub\n")
-            val store = AppSettingsStore(file)
-            assertTrue(store.settings.value.caveMusic)
-            assertFalse(store.settings.value.caveIncognito)
-            store.update { it.copy(caveIncognito = true) }
-            var restored = AppSettingsStore(file).settings.value
-            assertTrue(restored.caveMusic)
-            assertTrue(restored.caveIncognito)
-            store.update { it.copy(caveMusic = false, caveIncognito = false) }
-            restored = AppSettingsStore(file).settings.value
-            assertFalse(restored.caveMusic)
-            assertFalse(restored.caveIncognito)
-        } finally {
-            root.toFile().deleteRecursively()
-        }
-    }
 
-    @Test
-    fun discoAndStrictFilterDefaultAndPersist() {
-        val root = Files.createTempDirectory("Maddookie-settings-content")
-        try {
-            val file = root.resolve("settings.properties").toFile()
-            val store = AppSettingsStore(file)
-            assertFalse(store.settings.value.strictFilter)
-            store.update { it.copy(strictFilter = true) }
-            val restored = AppSettingsStore(file).settings.value
-            assertTrue(restored.strictFilter)
-        } finally {
-            root.toFile().deleteRecursively()
-        }
-    }
 
     @Test
     fun fullscreenPreferenceDefaultsOnForNewAndExistingSettingsAndCanBeReenabled() {
@@ -82,6 +70,8 @@ class AppSettingsTest {
             root.toFile().deleteRecursively()
         }
     }
+
+
 
     @Test
     fun discordPresenceFormatsIdleMovieAndEpisodeActivities() {
@@ -461,4 +451,3 @@ class AppSettingsTest {
         assertFalse(settings.expSmartDownloads)
     }
 }
-

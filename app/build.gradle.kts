@@ -78,7 +78,7 @@ dependencies {
 }
 
 // Overridable from CI: -PappVersion=1.2.3-HOTFIX -Pportable=true
-val defaultVersion = "1.0.6-RELEASE"
+val defaultVersion = "1.0.7-RELEASE"
 val appVersion = providers.gradleProperty("appVersion").orNull ?: defaultVersion
 // App version may carry a release suffix (e.g. 1.1.1-HOTFIX), but jpackage/MSI
 // only accept a plain numeric MAJOR.MINOR.PATCH.
@@ -220,4 +220,3 @@ tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask
 tasks.test {
     useJUnitPlatform()
 }
-
